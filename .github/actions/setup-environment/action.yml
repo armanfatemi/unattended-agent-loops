@@ -1,0 +1,30 @@
+name: Setup environment
+description: >-
+  Toolchain for an agent loop run. Installs Node.js, which the Claude Code CLI
+  needs. Add your own dependency install here so the agent starts from a fully
+  installed workspace.
+
+inputs:
+  node-version:
+    description: Node.js version to install.
+    required: false
+    default: "24"
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    # Add your install below. Three things change with it:
+    #   1. every host it downloads from must be on the egress allowlist in
+    #      .github/workflows/agent-loop.yml (docs/setup.md, "Egress burn-in");
+    #   2. the commands the agent may run afterwards go in the caller's
+    #      `extra_allowed_tools`, e.g. `Bash(npm test:*)`;
+    #   3. pin any action you add to a 40-hex commit SHA, or CI fails.
+    #
+    # - name: Install dependencies
+    #   shell: bash
+    #   run: npm ci
