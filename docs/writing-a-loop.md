@@ -70,6 +70,7 @@ of denied calls.
 | Does not work                                           | Write this instead                                                                     |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `X=$(command)` or any `$(…)`                            | Run the command, read the output, paste the literal value into the next command.       |
+| `echo "$NAME"`, or `$NAME` anywhere in a command        | `node -p "process.env.NAME"`, then paste the value.                                    |
 | `VAR=value command`                                     | A wrapper under `scripts/lib/`, for example `gh-actions-read.sh`.                      |
 | `command >> "$SOME_VAR"`                                | The Write tool for a workspace file; the ledger and digest scripts for anything else.  |
 | JSON on the command line or in a heredoc                | Write the JSON to a file with the Write tool and pass the file name.                   |

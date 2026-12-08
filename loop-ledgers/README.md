@@ -40,7 +40,7 @@ JSONL — one JSON object per line, one object per run.
 | ----------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `ts`              | string   | `date -u +%Y-%m-%dT%H:%M:%SZ`.                                                                                                    |
 | `loop`            | string   | Matches `inputs.loop_name` in the caller workflow AND this directory's file basename. Do not let them drift.                      |
-| `run_url`         | string   | The GitHub Actions run. Exported to the agent as `$RUN_URL`.                                                                      |
+| `run_url`         | string   | The GitHub Actions run. In the agent's environment as `RUN_URL`; read it with `node -p "process.env.RUN_URL"`.                    |
 | `outcome`         | enum     | See the table below. No other values.                                                                                             |
 | `prs`             | string[] | Empty for `noop` / `skipped_backpressure`. At most **one** element — every loop's terminal action is one PR.                      |
 | `issues`          | string[] | Only loops that work from a tracker populate this.                                                                                |

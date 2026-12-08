@@ -66,6 +66,8 @@ version, and are recorded here because prompts and layout depend on them.
 | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Write or Edit tool on a path under `.claude/` (a ledger file, a skill, a rule), `Edit(**)` allowed | **refused**: "Claude requested permissions to write to … but you haven't granted it yet". The run continues.         |
 | Write tool on a file in the repository root in the same session                                    | allowed                                                                                                              |
+| A Bash command holding a shell variable, such as `echo "$RUN_URL"`                                 | **refused**: "Contains simple_expansion" (also seen: "Contains expansion"). It needs an approval that never arrives. |
+| `node -p "process.env.RUN_URL"` with `Bash(node -p:*)` allowed                                     | allowed; prints the value                                                                                            |
 | A `Write(<path>)` entry in `--disallowedTools`                                                     | ignored with a notice: only `Edit(<path>)` rules are matched by file checks, and they cover every file-editing tool. |
 
 ## What the design takes from them
@@ -94,6 +96,11 @@ version, and are recorded here because prompts and layout depend on them.
   redirects and grants no rule over the runner's temp directory: such a rule
   could never match a `$VAR` target anyway, and it would cover the files the
   runner uses to pass environment and PATH to later, secret-holding steps.
+- **A shell variable anywhere in a command gets it refused**, not only in a
+  redirect target (P7h). `env` and `printenv` are on the deny list, so the
+  way to read a value the workflow exported is
+  `node -p "process.env.NAME"`. Prompts must say so: an agent told to
+  `echo "$NAME"` stops there.
 - **The agent cannot write under `.claude/`**, even with `Edit(**)` allowed.
   Anything a loop must write lives elsewhere: the in-repo ledgers are in
   `loop-ledgers/`, and the scratch files are in the repository root. A loop
