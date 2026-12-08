@@ -1,0 +1,268 @@
+name: CI
+
+# Tests the loop machinery itself and enforces the invariants that keep an
+# unattended agent away from production credentials.
+#
+# ⚠️ These checks protect nothing until they are REQUIRED status checks on your
+# default branch (docs/setup.md, "Protect the default branch"). They live here,
+# in a pull-request workflow, and not inside agent-loop.yml on purpose: a check
+# inside the loop would run on the cron cadence, after the job's secrets are
+# already injected, and could never fire on the pull request that introduces
+# the violation (docs/design-notes.md, L8).
+#
+# Two limits, stated plainly. They match spellings, line by line, and do not
+# parse YAML: they catch a mistake or a lazy edit, not an author who is trying
+# to get past them (design note C5 lists what they are known to miss). And a
+# pull request runs its own copy of this file, so a pull request that edits
+# this file changes its own checks. Review any change under `.github/` as you
+# would review a change to who can deploy.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  shell-tests:
+    name: Script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Each scripts/lib/*.test.sh is self-contained (stub `gh`, temp dirs,
+      # no network) and exits non-zero on any failure. Every one runs even if
+      # an earlier one failed, so a single push shows every broken script.
+      - name: Run every scripts/lib/*.test.sh
+        run: |
+          set -uo pipefail
+          FAILED=0
+          for TEST in scripts/lib/*.test.sh; do
+            echo "::group::${TEST}"
+            if bash "${TEST}"; then
+              echo "ok: ${TEST}"
+            else
+              echo "::error file=${TEST}::${TEST} failed"
+              FAILED=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "${FAILED}"
+
+  workflow-validation:
+    name: Workflow validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Image pinned by digest; the tag is kept for readability only. Bump it
+      # by hand: `docker buildx imagetools inspect rhysd/actionlint:<version>`
+      # and copy the index `Digest:`.
+      - name: Run actionlint
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}:/repo" -w /repo \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -shellcheck= -color
+
+      # ---------------------------------------------------------------------
+      # Loop guardrails (docs/design-notes.md, L8).
+      #
+      # A cron-triggered workflow runs with `github.ref` set to the default
+      # branch, so a deployment Environment restricted to that branch does NOT
+      # exclude it. What keeps an unattended agent out of the deploy perimeter
+      # is that the loop workflows never declare an `environment:` key, never
+      # use `secrets: inherit`, and never name a production credential.
+      #
+      # The agent also holds the job's default token (it needs it for
+      # `gh run` reads), so a write scope granted to a loop caller is a write
+      # scope granted to the agent. Loop callers are therefore read-only, and
+      # every write goes through the App token.
+      #
+      # Checked files: agent-loop.yml, every workflow named `loop-*.yml`, and
+      # ANY other workflow with a `uses:` line that names agent-loop.yml. The
+      # name glob is the deny-by-default net: it still catches a caller whose
+      # `uses:` line is spelled in a way the grep does not recognise. Name
+      # your loop workflows `loop-<name>.yml`.
+      # ---------------------------------------------------------------------
+      - name: Loop guardrails
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+
+          CANDIDATES=()
+          if [ -f .github/workflows/agent-loop.yml ]; then
+            CANDIDATES+=(.github/workflows/agent-loop.yml)
+          fi
+          for NAMED in .github/workflows/loop-*.yml .github/workflows/loop-*.yaml; do
+            if [ -f "${NAMED}" ]; then
+              CANDIDATES+=("${NAMED}")
+            fi
+          done
+          # A `uses` key naming the runtime on a non-comment line, in block or
+          # `{ ... }` form. Prose that merely mentions the file is not swept in.
+          Q="[\"']?"
+          for WORKFLOW in .github/workflows/*.yml .github/workflows/*.yaml; do
+            [ -f "${WORKFLOW}" ] || continue
+            if grep -E "${Q}uses${Q}[[:space:]]*:.*agent-loop\.ya?ml" "${WORKFLOW}" | grep -qvE '^[[:space:]]*#'; then
+              CANDIDATES+=("${WORKFLOW}")
+            fi
+          done
+
+          if [ ${#CANDIDATES[@]} -eq 0 ]; then
+            echo "No agent-loop workflow files present — nothing to check."
+            exit 0
+          fi
+
+          DEDUPED=()
+          while IFS= read -r FILE; do
+            [ -n "${FILE}" ] || continue
+            DEDUPED+=("${FILE}")
+          done < <(printf '%s\n' "${CANDIDATES[@]}" | sort -u)
+
+          # Forbidden secret names: fixed strings, one per line. Anything from
+          # a `#` to the end of the line is a comment; blank lines are ignored.
+          NAMES_FILE=.github/unattended-forbidden-names
+          NAMES="$(mktemp)"
+          if [ -f "${NAMES_FILE}" ]; then
+            sed 's/#.*$//; s/^[[:space:]]*//; s/[[:space:]]*$//' "${NAMES_FILE}" | grep -v '^$' > "${NAMES}" || true
+          fi
+          if [ ! -s "${NAMES}" ]; then
+            echo "::warning file=${NAMES_FILE}::No forbidden secret names are listed, so check 3 is not enforcing anything. List the names of your production deploy credentials."
+          fi
+
+          # Lines whose first non-blank character is `#`, as `grep -n` prints
+          # them. Checks 1, 2 and 4 skip those, so prose in a comment is fine.
+          COMMENT_RE='^[0-9]+:[[:space:]]*#'
+
+          VIOLATIONS=0
+          for FILE in "${DEDUPED[@]}"; do
+            echo "checking ${FILE}"
+
+            # 1. No `environment` key, quoted or not, at the start of a line
+            #    or inside a `{ ... }` mapping.
+            if MATCHES="$(grep -nE "(^|[{,])[[:space:]]*(-[[:space:]]+)?${Q}environment${Q}[[:space:]]*:" "${FILE}" | grep -vE "${COMMENT_RE}")"; then
+              echo "::error file=${FILE}::Declares an \`environment:\` key. A cron-triggered workflow runs against the default branch, so a deployment Environment does not exclude it: this would put an unattended agent inside the deploy perimeter."
+              echo "${MATCHES}" | sed 's/^/      /'
+              VIOLATIONS=$((VIOLATIONS + 1))
+            fi
+
+            # 2. No `secrets: inherit`, quoted or not, anywhere on a
+            #    non-comment line.
+            if MATCHES="$(grep -nE "${Q}secrets${Q}[[:space:]]*:[[:space:]]*${Q}inherit" "${FILE}" | grep -vE "${COMMENT_RE}")"; then
+              echo "::error file=${FILE}::Uses \`secrets: inherit\`. Enumerate the exact secrets this loop needs: inherit hands an unattended run the whole secret store."
+              echo "${MATCHES}" | sed 's/^/      /'
+              VIOLATIONS=$((VIOLATIONS + 1))
+            fi
+
+            # 3. No production credential name anywhere, comments included.
+            #    Case-insensitive, because secret names are.
+            if [ -s "${NAMES}" ] && MATCHES="$(grep -niFf "${NAMES}" "${FILE}")"; then
+              echo "::error file=${FILE}::Mentions a name listed in ${NAMES_FILE}. No unattended loop may hold, or be one edit away from holding, a production write credential."
+              echo "${MATCHES}" | sed 's/^/      /'
+              VIOLATIONS=$((VIOLATIONS + 1))
+            fi
+
+            # 4. No write scope on the default token: `<scope>: write`,
+            #    `write-all`, block or `{ ... }` form.
+            if MATCHES="$(grep -nE ":[[:space:]]*${Q}write(-all)?${Q}[[:space:]]*([,}#]|\$)" "${FILE}" | grep -vE "${COMMENT_RE}")"; then
+              echo "::error file=${FILE}::Grants a write scope to the default token. That token is in the agent's environment, so the agent would hold the scope (and \`actions: write\` would let it dispatch workflows). Loop callers are read-only; writes go through the App token."
+              echo "${MATCHES}" | sed 's/^/      /'
+              VIOLATIONS=$((VIOLATIONS + 1))
+            fi
+          done
+
+          if [ "${VIOLATIONS}" -gt 0 ]; then
+            echo "::error::${VIOLATIONS} loop guardrail violation(s). See docs/design-notes.md, L8."
+            exit 1
+          fi
+          echo "Loop guardrails clean (${#DEDUPED[@]} file(s) checked)."
+
+      # ---------------------------------------------------------------------
+      # Agent containment (docs/design-notes.md, C5):
+      #   (4) the agent step runs under an explicit `--allowedTools` list and
+      #       no non-comment line re-adds the permission-bypass flag;
+      #   (5) the agent job starts with a harden-runner step whose
+      #       `egress-policy` is `block` — `audit` is accepted only while the
+      #       committed marker `.github/unattended-egress-burn-in-until` holds
+      #       today's date or a later one, so a burn-in cannot be left on.
+      # ---------------------------------------------------------------------
+      - name: Agent containment
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          bash scripts/lib/actionlint-containment-assertions.sh \
+            .github/workflows/agent-loop.yml \
+            .github/unattended-egress-burn-in-until
+
+          # One more spelling, which that script does not look for. The agent
+          # step sets no permission mode, so any `--permission-mode` or
+          # `skip-permissions` flag on a non-comment line changes how the
+          # tool lists are applied.
+          if MATCHES="$(grep -nE -- '--permission-mode|skip-permissions' .github/workflows/agent-loop.yml | grep -vE '^[0-9]+:[[:space:]]*#')"; then
+            echo "::error file=.github/workflows/agent-loop.yml::A permission-mode or skip-permissions flag is on a non-comment line. The agent must run under the explicit tool lists only (docs/design-notes.md, C1)."
+            echo "${MATCHES}" | sed 's/^/      /'
+            exit 1
+          fi
+
+      # ---------------------------------------------------------------------
+      # Supply-chain pinning. A tag (`@v6`) is a mutable pointer: whoever
+      # controls the upstream repository can move it, and every workflow that
+      # names it runs the new code on its next trigger — here, on a runner
+      # holding a model API key and a write-capable App token. A 40-hex commit
+      # SHA cannot be moved. Nothing here updates the pins for you: bump them
+      # by hand, or enable Dependabot's `github-actions` ecosystem, which
+      # rewrites the SHA and its `# vX.Y.Z` comment together.
+      # ---------------------------------------------------------------------
+      - name: No unpinned actions or container images
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          VIOLATIONS=0
+
+          # 1. Every non-local `uses:` must reference a full commit SHA.
+          USES_RE="^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*['\"]?"
+          LOCAL_RE="${USES_RE}\./"
+          PINNED_RE="${USES_RE}[^[:space:]'\"@]+@[0-9a-f]{40}(['\"]|[[:space:]]|\$)"
+          while IFS= read -r HIT; do
+            [ -n "${HIT}" ] || continue
+            FILE="${HIT%%:*}"
+            REST="${HIT#*:}"
+            LINE_NO="${REST%%:*}"
+            LINE="${REST#*:}"
+            [[ "${LINE}" =~ ${LOCAL_RE} ]] && continue
+            [[ "${LINE}" =~ ${PINNED_RE} ]] && continue
+            echo "::error file=${FILE},line=${LINE_NO}::Action is not pinned to a 40-hex commit SHA. Use \`owner/repo@<sha> # vX.Y.Z\`."
+            echo "      ${FILE}:${LINE_NO}:${LINE}"
+            VIOLATIONS=$((VIOLATIONS + 1))
+          done < <(grep -rnE "${USES_RE}" .github/workflows .github/actions || true)
+
+          # 2. Container images must carry an `@sha256:` digest. (`[/][/]`
+          #    rather than two literal slashes so this line never matches its
+          #    own pattern.)
+          while IFS= read -r HIT; do
+            [ -n "${HIT}" ] || continue
+            FILE="${HIT%%:*}"
+            REST="${HIT#*:}"
+            LINE_NO="${REST%%:*}"
+            echo "::error file=${FILE},line=${LINE_NO}::Container image is not pinned by digest. Append \`@sha256:<index digest>\`."
+            echo "      ${HIT}"
+            VIOLATIONS=$((VIOLATIONS + 1))
+          done < <(grep -rnE \
+              '^[[:space:]]*[A-Z0-9_]*_IMAGE:|^[[:space:]]*(image|container):|docker:[/][/]|^[[:space:]]+[a-z0-9.-]+(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]+)?[[:space:]]+-' \
+              .github/workflows .github/actions \
+            | grep -v '@sha256:' || true)
+
+          if [ "${VIOLATIONS}" -gt 0 ]; then
+            echo "::error::${VIOLATIONS} unpinned action or image reference(s)."
+            exit 1
+          fi
+          echo "Every action is SHA-pinned and every container image is digest-pinned."

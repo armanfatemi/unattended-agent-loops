@@ -1,0 +1,55 @@
+name: Loop — smoke
+
+# The example loop, and the first one to run after setup. It exercises the
+# whole chain once: backpressure check, tool lists, pinned CLI, App token,
+# relocated hook, the agent, tamper check, secret scrub, ledger, artifact —
+# and ends with ONE pull request that adds a line to
+# `.claude/loop-ledgers/smoke.jsonl`.
+#
+# This file is ONLY a trigger and a credential manifest. Behaviour lives in the
+# prompt at `.claude/loop-prompts/smoke.md`; the runtime lives in
+# `agent-loop.yml`. Copy this file to add a loop of your own
+# (docs/writing-a-loop.md).
+#
+# Three things must stay true of every caller, and the "Loop guardrails" step
+# in ci.yml checks them: no `environment:` key, no `secrets: inherit`, and no
+# name listed in `.github/unattended-forbidden-names`.
+
+on:
+  # Manual only, so that a fresh copy of this repository never runs an agent
+  # on a timer before you have configured it. Add a schedule once the smoke
+  # run is green, on an off-peak minute:
+  #
+  # schedule:
+  #   - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+# Least privilege by default. The loop job re-declares its own set below: a
+# reusable workflow inherits the CALLING JOB's `permissions:` block, so that
+# block is what scopes the agent's default `GITHUB_TOKEN`.
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Smoke loop
+    uses: ./.github/workflows/agent-loop.yml
+    # READ-ONLY by design. Every write the loop performs — pushing the branch,
+    # opening the PR, applying the `unattended` label — authenticates as the
+    # short-lived GitHub App installation token minted inside agent-loop.yml,
+    # never as `GITHUB_TOKEN`.
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      loop_name: smoke
+      prompt_path: .claude/loop-prompts/smoke.md
+      timeout_minutes: 15
+    # `GITHUB_TOKEN` is deliberately absent and is not declarable here:
+    # `GITHUB_` is a reserved prefix in a `workflow_call` secrets block. The
+    # default token reaches the reusable workflow anyway, scoped by the
+    # `permissions:` block above.
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      UNATTENDED_AGENT_APP_ID: ${{ secrets.UNATTENDED_AGENT_APP_ID }}
+      UNATTENDED_AGENT_PRIVATE_KEY: ${{ secrets.UNATTENDED_AGENT_PRIVATE_KEY }}

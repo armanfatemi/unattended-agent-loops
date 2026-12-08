@@ -1,0 +1,1383 @@
+name: Unattended Agent Loop
+
+# Shared runtime for every unattended agent loop. Each loop is a small caller
+# workflow (a cron or manual trigger, read-only `permissions:`, an explicit
+# `secrets:` block) that `uses:` this file. `loop-smoke.yml` is the example.
+#
+# Why each step is the way it is: `docs/design-notes.md`.
+# Policy this workflow operationalises: `.claude/rules/agent-autonomy.md`.
+#
+# ---------------------------------------------------------------------------
+# STRUCTURAL INVARIANT (design note L8) — READ BEFORE EDITING
+# ---------------------------------------------------------------------------
+# This file, and every workflow that calls it, MUST NOT:
+#
+#   1. declare an `environment:` key anywhere. A cron-triggered workflow runs
+#      with `github.ref = refs/heads/main`, so a `production` Environment's
+#      main-only deployment-branch policy does NOT exclude it — declaring the
+#      key here would put an unattended agent inside the production deploy
+#      perimeter. Not a style preference: a hard invariant.
+#   2. use `secrets: inherit`. Every secret is enumerated explicitly below and
+#      re-enumerated per loop in each caller.
+#   3. reference your production deploy credentials. List their secret names
+#      in `.github/unattended-forbidden-names`; the tripwire greps every loop
+#      workflow for each of them, comments included, so do not spell them out
+#      in this file either.
+#
+# Enforcement is mechanical and pre-merge: the "Loop guardrails" step of
+# `.github/workflows/ci.yml` fails red on any violation. Make that job a
+# REQUIRED status check on your default branch; until you do it is advisory.
+# The check deliberately does NOT live in this file — a
+# check here would only run on the cron/dispatch cadence, after secrets are
+# already injected, and could never fire on the PR that introduces the
+# violation.
+#
+# ---------------------------------------------------------------------------
+# PERMISSIONS — deliberately NOT set at the job level in this file
+# ---------------------------------------------------------------------------
+# A reusable workflow that omits `permissions:` inherits the calling job's
+# block, and each loop needs a different set (design note L2). Examples:
+#
+#   a loop that only opens a PR     : {contents: read, pull-requests: read}
+#   a loop that reads check results : {contents: read, pull-requests: read, checks: read, statuses: read}
+#   a loop that reads other runs    : {contents: read, pull-requests: read, actions: read}
+#
+# All of those are READ-ONLY by design. Every write this loop performs —
+# pushing a branch, opening a PR, applying labels — authenticates as the
+# short-lived GitHub App installation token minted below, never as the default
+# token. `GITHUB_TOKEN` is also NOT declarable in the `secrets:` block below:
+# `GITHUB_` is a reserved prefix that GitHub Actions rejects, and the default
+# token is auto-provided to every reusable workflow anyway, scoped by the
+# caller's `permissions:`.
+#
+# ⚠️ Auto-provided to the JOB is not the same as visible to the AGENT. The
+# agent runs in a shell that sees only the environment step 7 exports, so the
+# caller's `permissions:` grant reaches it only because that step now exports
+# `GITHUB_TOKEN: ${{ github.token }}` alongside the App token. Before it did,
+# a loop granted `actions: read` could not use it: every `gh run list` /
+# `gh run download` in its prompt 403'd as the App identity, which holds no
+# Actions scope. See the comment on that env block.
+
+on:
+  workflow_call:
+    inputs:
+      loop_name:
+        description: >-
+          Loop identity string. Used for the ledger `loop` field, the artifact
+          name, and the job name. Must match the in-repo ledger file name
+          (`.claude/loop-ledgers/<loop_name>.jsonl`).
+        required: true
+        type: string
+      prompt_path:
+        description: >-
+          Path to the committed loop prompt, e.g.
+          `.claude/loop-prompts/smoke.md`. Keep it thin: put behaviour in a
+          skill the prompt names, so people and loops follow the same
+          instructions (design note L4).
+        required: true
+        type: string
+      timeout_minutes:
+        description: >-
+          Per-loop job timeout. GitHub's unset default is 360 minutes, which
+          would let a wedged agent burn six hours of runner time and metered
+          API credit (design note L2).
+        required: false
+        type: number
+        default: 60
+      model:
+        description: >-
+          Model alias passed to `claude -p --model` (e.g. `sonnet`, `opus`).
+          Empty (the default) omits the flag entirely, leaving the CLI default
+          in force — so a loop that does not set it behaves exactly as before.
+
+          This controls ONLY the top-level loop agent. Any subagent the skill
+          dispatches runs on the model pinned in its own
+          `.claude/agents/<name>.md` frontmatter, which takes precedence. A
+          cheaper model here therefore cheapens the orchestration, NOT the
+          work a skill delegates.
+        required: false
+        type: string
+        default: ""
+      run_on_backpressure:
+        description: >-
+          Run the agent even when the open-`unattended`-PR cap is hit, instead
+          of skipping the run. Meant for a reporting loop such as a weekly
+          retro digest (design note L6): a saturated review queue is exactly
+          what that loop has to report, so it must not be silenced by the gate
+          that silences PRs. The agent is told which case it is in via
+          `UNATTENDED_BACKPRESSURE_SKIP` and is responsible for suppressing
+          its own PR-opening half. Defaults to false.
+        required: false
+        type: boolean
+        default: false
+      extra_allowed_tools:
+        description: >-
+          Comma-separated Claude CLI tool rules ADDED to the baseline
+          `--allowedTools` list for this loop only (design note C1). This is
+          where your toolchain goes, e.g. `Bash(npm ci:*),Bash(npm test:*)`.
+          Do NOT add a `gh api <endpoint>` rule: a write flag placed after
+          the endpoint still matches the allow prefix. REST reads go through
+          `scripts/lib/gh-api-read.sh`, which is already allowed. Every entry is
+          validated by `scripts/lib/validate-tool-list.sh` in the "Assemble
+          tool lists" step: it must match the rule grammar there AND must not
+          overlap any baseline deny entry (an extra can never re-allow a
+          denied verb). Any invalid entry fails the run. Empty (the default)
+          means the baseline only.
+        required: false
+        type: string
+        default: ""
+
+    secrets:
+      ANTHROPIC_API_KEY:
+        description: Metered Anthropic API key used by the headless Claude CLI.
+        required: true
+      UNATTENDED_AGENT_APP_ID:
+        description: App id of your unattended-agent GitHub App.
+        required: true
+      UNATTENDED_AGENT_PRIVATE_KEY:
+        description: Private key for the unattended-agent GitHub App.
+        required: true
+      # No chat webhook here, deliberately (design note C3): a loop that
+      # reports to a channel writes its digest to a file with
+      # `scripts/lib/write-retro-digest.sh`, and a separate job in the CALLER
+      # posts it. The webhook never enters this workflow, the agent's
+      # environment, or its egress allowlist.
+
+# Global across every loop: at most one unattended agent runs at
+# a time. This is the hard backpressure guarantee `.claude/rules/agent-autonomy.md`
+# names as the fallback for the TOCTOU-prone count-then-open cap check below.
+# `cancel-in-progress: false` so a running loop is never killed mid-PR.
+#
+# Caveat (design note L2): GitHub keeps at most one PENDING run per group
+# and silently cancels older pending runs when a new one queues. A cancelled
+# run writes no ledger entry, so check `gh run list --status cancelled`
+# when a loop seems to have gone quiet.
+concurrency:
+  group: unattended-agent-loops
+  cancel-in-progress: false
+
+env:
+  # Exact pin, committed in this file — NOT a repo variable (design note L2).
+  # A repo variable is click-ops: not in git, no diff, no review trail, and an
+  # unset variable would silently fall back to `@latest`, defeating the pin with
+  # no visible failure. This runner holds an Anthropic key plus a
+  # contents:write-capable App token, so the CLI version is a real supply-chain
+  # surface. Bumps are a one-line PR, reviewed like any other dependency bump.
+  CLAUDE_CLI_VERSION: "2.1.223"
+
+jobs:
+  agent-loop:
+    name: ${{ inputs.loop_name }}
+    # GitHub-hosted, and that is load-bearing: the runner user is `runner`, not
+    # root. The agent runs under an explicit `--allowedTools` /
+    # `--disallowedTools` list (step 7), and the "Relocate the PreToolUse hook"
+    # step relies on the agent's user NOT being root: it puts the hook in a
+    # root-owned read-only directory and then revokes the runner's sudo. On a
+    # self-hosted runner executing as root the agent could rewrite that copy,
+    # so moving this job there would silently void the guard.
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+
+    # NO `permissions:` block here — see the header. NO `environment:` key here
+    # or anywhere else in this file — see the header.
+
+    env:
+      LOOP_NAME: ${{ inputs.loop_name }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+    steps:
+      # ---------------------------------------------------------------------
+      # -1. Egress restriction (design note C2). MUST stay the first step:
+      #     harden-runner only observes traffic from steps that start after
+      #     it.
+      #
+      #     `egress-policy: block`. The list below came out of a ten-day
+      #     `audit` burn-in on the repository this workflow was extracted
+      #     from. YOUR toolchain will reach other hosts, so run a burn-in of
+      #     your own before relying on it (docs/setup.md, "Egress burn-in").
+      #     Only listed endpoints plus the agent's implicit GitHub set
+      #     resolve; anything else is blocked and annotated on the run.
+      #
+      #     Implicit (added by the pinned StepSecurity agent v0.17.0, not
+      #     listed here): `*.actions.githubusercontent.com`, codeload,
+      #     `productionresultssa*.blob.core.windows.net` (the rotating artifact
+      #     and cache storage accounts — prefix wildcard), the GitHub meta API
+      #     `actions` domains (incl. `*.github.com`, `*.githubapp.com`), and
+      #     StepSecurity's own telemetry hosts.
+      #
+      #     Hosts, by the step that needs them:
+      #       checkout, gh, App token  -> github.com, api.github.com,
+      #                                   codeload.github.com
+      #       setup-node (Node 24 from actions/node-versions; nodejs.org is
+      #       its fallback mirror)     -> objects/release-assets.githubusercontent.com,
+      #                                   nodejs.org
+      #       `npm install -g` of the CLI
+      #                                -> registry.npmjs.org
+      #       cache restore, artifact upload
+      #                                -> results-receiver / pipelines
+      #                                   .actions.githubusercontent.com (+ the
+      #                                   implicit blob storage accounts)
+      #       the runner's own control plane (Runner.Listener / Worker)
+      #                                -> *.githubapp.com, listed explicitly
+      #                                   so it survives a failed meta-API
+      #                                   fetch (then only the agent's
+      #                                   hardcoded set is implicit)
+      #       the agent                -> api.anthropic.com
+      #     Deliberately BLOCKED (seen in the burn-in, not needed):
+      #       www.google-analytics.com — CLI telemetry from node processes
+      #       the agent ran; tools treat a failed send as a no-op.
+      #       github.com:22 — one SSH probe at agent start-up; all git
+      #       traffic uses HTTPS, and `Bash(ssh:*)` is denied to the agent.
+      #       api.snapcraft.io — the runner's snapd; the agent does not
+      #       annotate it.
+      #     No chat webhook host is listed, deliberately: a digest is posted
+      #     from a separate job in the caller (design note C3).
+      #
+      #     ⚠️ Do NOT set `disable-sudo` or `disable-sudo-and-containers`: the
+      #     "Relocate the PreToolUse hook" step below NEEDS sudo to build its
+      #     root-owned directory, and revokes sudo (and stops Docker) itself
+      #     afterwards. Disabling sudo here would make that step fail closed on
+      #     every run.
+      # ---------------------------------------------------------------------
+      - name: Harden runner (egress block)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            codeload.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            pipelines.actions.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+            *.githubapp.com:443
+            nodejs.org:443
+            registry.npmjs.org:443
+            api.anthropic.com:443
+
+      # ---------------------------------------------------------------------
+      # 0. Input-contract guard. Runs first because it needs nothing — no
+      #    checkout, no network, no secrets — so a misconfigured caller fails
+      #    in seconds instead of minutes.
+      #
+      #    The App installation token minted in step 6 has a FIXED 1-hour TTL
+      #    that `actions/create-github-app-token` cannot extend. The margin that
+      #    makes this safe is that the token is minted LATE — after checkout,
+      #    the environment setup and the CLI install — so a job that mints at
+      #    T+5 still holds a valid token at T+60. A caller passing, say, 90
+      #    would silently eat that margin and put the agent's push / PR-open
+      #    (the last thing it does, and the only thing that needs the token)
+      #    past expiry, failing opaquely at the very end of a long run.
+      #    `default: 60` encoded that intent; nothing enforced it until now.
+      # ---------------------------------------------------------------------
+      - name: Enforce the `timeout_minutes` ceiling
+        env:
+          TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+        run: |
+          set -euo pipefail
+          CEILING=60
+
+          case "${TIMEOUT_MINUTES}" in
+            ''|*[!0-9]*)
+              echo "::error::timeout_minutes must be a whole number of minutes; got '${TIMEOUT_MINUTES}'."
+              exit 1
+              ;;
+          esac
+
+          if [ "${TIMEOUT_MINUTES}" -gt "${CEILING}" ]; then
+            echo "::error::timeout_minutes=${TIMEOUT_MINUTES} exceeds the ${CEILING}-minute ceiling. The GitHub App installation token this job mints has a fixed 1-hour TTL, so a job allowed to outlive the hour would have its token expire before the agent pushes its branch and opens its PR. Keep the loop's work inside ${CEILING} minutes, or split it."
+            exit 1
+          fi
+
+          echo "✅ timeout_minutes=${TIMEOUT_MINUTES} is within the ${CEILING}-minute ceiling."
+
+      # ---------------------------------------------------------------------
+      # 1. Checkout. The loop prompt, the skills, `.claude/rules/`, and the
+      #    in-repo ledger all live in the repo, so every loop needs it.
+      # ---------------------------------------------------------------------
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Do NOT persist the default token as the git credential. Every push
+          # must authenticate as the App installation token minted in step 6;
+          # persisting a read-only default token here would only produce a
+          # confusing 403 at push time.
+          persist-credentials: false
+          # Full history: loops rebase, compare against the default branch and
+          # may consolidate several branches.
+          fetch-depth: 0
+
+      # ---------------------------------------------------------------------
+      # 2. Backpressure (design note L7).
+      #
+      #    It sits immediately after checkout rather than literally first
+      #    because `gh pr list` needs a repo context — and, more importantly,
+      #    it sits BEFORE the environment setup below, which is what makes a
+      #    skip cheap. Every subsequent step is gated on its output.
+      #
+      #    Green, not red: a full review queue is the system working as
+      #    designed. Chronic saturation means review capacity, not the loops,
+      #    is the bottleneck.
+      # ---------------------------------------------------------------------
+      - name: Backpressure check
+        id: backpressure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_CAP: ${{ vars.UNATTENDED_PR_CAP }}
+        run: |
+          set -euo pipefail
+
+          CAP="${PR_CAP:-}"
+          if [ -z "${CAP}" ]; then
+            CAP=5
+            echo "::warning::Repo variable UNATTENDED_PR_CAP is unset; falling back to ${CAP}."
+          fi
+
+          # Drafts are included on purpose — a draft PR still occupies a slot in
+          # the human review queue. `--limit 100` only guards against a future
+          # cap above gh's default page size of 30; it does not change the
+          # count at any sane cap.
+          OPEN="$(gh pr list --label unattended --state open --limit 100 --json number | jq length)"
+
+          echo "Open \`unattended\` PRs: ${OPEN} (cap ${CAP})"
+          echo "open_prs=${OPEN}" >> "$GITHUB_OUTPUT"
+          echo "cap=${CAP}" >> "$GITHUB_OUTPUT"
+
+          if [ "${OPEN}" -ge "${CAP}" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Backpressure cap reached (${OPEN} >= ${CAP}) — skipping this run (green)."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Only when the run actually stops here. A `run_on_backpressure` loop
+      # keeps going and writes its own entry from inside the agent, so
+      # synthesizing one now would put a spurious `skipped_backpressure` line
+      # ahead of it in the same run's ledger.
+      - name: Record `skipped_backpressure` ledger entry
+        if: steps.backpressure.outputs.skip == 'true' && !inputs.run_on_backpressure
+        env:
+          OPEN_PRS: ${{ steps.backpressure.outputs.open_prs }}
+          PR_CAP: ${{ steps.backpressure.outputs.cap }}
+        run: |
+          set -euo pipefail
+          LEDGER="${RUNNER_TEMP}/loop-ledger.jsonl"
+
+          jq -cn \
+            --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg loop "${LOOP_NAME}" \
+            --arg run_url "${RUN_URL}" \
+            '{ts: $ts, loop: $loop, run_url: $run_url, outcome: "skipped_backpressure",
+              prs: [], issues: [], missing_context: [], retries: [],
+              rule_friction: [], surprises: []}' >> "${LEDGER}"
+
+          {
+            echo "### ${LOOP_NAME} — skipped (backpressure)"
+            echo
+            echo "Open \`unattended\` PRs: **${OPEN_PRS}** / cap **${PR_CAP}**."
+            echo
+            echo "This is a green skip, not a failure. Review and merge the open"
+            echo "unattended batch to let the loops resume."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # ---------------------------------------------------------------------
+      # 3. Fail fast on a missing credential or a bad prompt path — BEFORE the
+      #    multi-minute install below, and long before the agent could discover
+      #    it 20 minutes in.
+      # ---------------------------------------------------------------------
+      - name: Verify required credentials are present
+        if: steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          UNATTENDED_AGENT_APP_ID: ${{ secrets.UNATTENDED_AGENT_APP_ID }}
+          UNATTENDED_AGENT_PRIVATE_KEY: ${{ secrets.UNATTENDED_AGENT_PRIVATE_KEY }}
+          PROMPT_PATH: ${{ inputs.prompt_path }}
+        run: |
+          set -euo pipefail
+          FAILED=0
+
+          # Presence only — values are never printed.
+          if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+            echo "::error::ANTHROPIC_API_KEY is empty. The caller must pass it in its \`secrets:\` block."
+            FAILED=1
+          fi
+
+          # The App credentials are `required: true` on the `workflow_call`
+          # contract, but that only guarantees the CALLER wrote the mapping — a
+          # renamed or deleted repository secret still resolves to an empty
+          # string and passes that check. Without these two, the run burns the
+          # full environment setup and CLI install before failing at "Mint GitHub App
+          # installation token" with an opaque JWT error, which is precisely the
+          # multi-minute waste this step exists to prevent.
+          if [ -z "${UNATTENDED_AGENT_APP_ID:-}" ]; then
+            echo "::error::UNATTENDED_AGENT_APP_ID is empty. Every write this loop performs (branch push, PR open, labels) authenticates as the unattended-agent GitHub App — verify the repository secret exists and the caller maps it in its \`secrets:\` block."
+            FAILED=1
+          fi
+
+          if [ -z "${UNATTENDED_AGENT_PRIVATE_KEY:-}" ]; then
+            echo "::error::UNATTENDED_AGENT_PRIVATE_KEY is empty. Every write this loop performs (branch push, PR open, labels) authenticates as the unattended-agent GitHub App — verify the repository secret exists and the caller maps it in its \`secrets:\` block."
+            FAILED=1
+          fi
+
+          if [ ! -f "${PROMPT_PATH}" ]; then
+            echo "::error::Loop prompt not found at '${PROMPT_PATH}'."
+            FAILED=1
+          fi
+
+          [ "${FAILED}" -eq 0 ] || exit 1
+          echo "✅ All required credentials present."
+
+      # ---------------------------------------------------------------------
+      # 3b. Assemble the agent's tool lists (design note C1).
+      #
+      #    The agent runs with `--allowedTools "${ALLOWED_TOOLS}"
+      #    --disallowedTools "${DISALLOWED_TOOLS}"`; an unlisted tool call is
+      #    DENIED in headless `-p` mode (probe P1b), and deny beats allow (P2).
+      #    The baseline below is git, gh, read-only inspection and the loop's
+      #    own scripts: no package manager and no build tool. Read
+      #    docs/cli-permission-probes.md before adding or removing an entry.
+      #    Per-loop additions (your toolchain) come ONLY from the caller's
+      #    `extra_allowed_tools` input.
+      #
+      #    `scripts/lib/validate-tool-list.sh` checks EVERY entry (baseline and
+      #    extra) against its documented grammar and rejects any extra that
+      #    overlaps a deny entry; any failure fails the run here, before the
+      #    install. Its unit test runs first so a broken validator cannot
+      #    silently pass everything.
+      #
+      #    This is hygiene, not the exfiltration control: `node -p`,
+      #    `sed`/`find` and any build tool you add can still run arbitrary
+      #    code (probe P5).
+      #    Egress restriction and the path ruleset are the controls.
+      # ---------------------------------------------------------------------
+      - name: Assemble tool lists
+        if: steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure
+        env:
+          EXTRA_ALLOWED_TOOLS: ${{ inputs.extra_allowed_tools }}
+          BASELINE_ALLOW: |
+            Read
+            Glob
+            Grep
+            Edit
+            Edit(**)
+            Write
+            Task
+            Skill
+            TodoWrite
+            Bash(git status:*)
+            Bash(git diff:*)
+            Bash(git log:*)
+            Bash(git show:*)
+            Bash(git add:*)
+            Bash(git commit:*)
+            Bash(git checkout:*)
+            Bash(git switch:*)
+            Bash(git branch:*)
+            Bash(git fetch:*)
+            Bash(git pull:*)
+            Bash(git rebase:*)
+            Bash(git reset:*)
+            Bash(git merge-base:*)
+            Bash(git rev-parse:*)
+            Bash(git rev-list:*)
+            Bash(git ls-files:*)
+            Bash(git ls-tree:*)
+            Bash(git restore:*)
+            Bash(git push origin:*)
+            Bash(git push -u origin:*)
+            Bash(git push --set-upstream origin:*)
+            Bash(gh pr create:*)
+            Bash(gh pr view:*)
+            Bash(gh pr list:*)
+            Bash(gh pr diff:*)
+            Bash(gh pr checks:*)
+            Bash(gh pr status:*)
+            Bash(gh pr comment:*)
+            Bash(gh pr edit:*)
+            Bash(gh pr close:*)
+            Bash(gh pr reopen:*)
+            Bash(gh pr ready:*)
+            Bash(gh issue:*)
+            Bash(gh label:*)
+            Bash(gh run list:*)
+            Bash(gh run view:*)
+            Bash(gh run rerun:*)
+            Bash(gh run download:*)
+            Bash(node -p:*)
+            Bash(jq:*)
+            Bash(cat:*)
+            Bash(ls:*)
+            Bash(sed:*)
+            Bash(grep:*)
+            Bash(rg:*)
+            Bash(find:*)
+            Bash(wc:*)
+            Bash(head:*)
+            Bash(tail:*)
+            Bash(mkdir:*)
+            Bash(cp:*)
+            Bash(mv:*)
+            Bash(rm:*)
+            Bash(date:*)
+            Bash(echo:*)
+            Bash(test:*)
+            Bash(touch:*)
+            Bash(diff:*)
+            Bash(base64:*)
+            Bash(scripts/lib/*)
+            Bash(./scripts/lib/*)
+          BASELINE_DENY: |
+            WebFetch
+            WebSearch
+            Bash(curl:*)
+            Bash(wget:*)
+            Bash(terraform:*)
+            Bash(gcloud:*)
+            Bash(gsutil:*)
+            Bash(kubectl:*)
+            Bash(flux:*)
+            Bash(gh auth:*)
+            Bash(gh secret:*)
+            Bash(gh variable:*)
+            Bash(gh workflow:*)
+            Bash(gh repo:*)
+            Bash(gh gist:*)
+            Bash(gh pr merge:*)
+            Bash(gh pr review:*)
+            Bash(gh api -X:*)
+            Bash(gh api --method:*)
+            Bash(gh api -f:*)
+            Bash(gh api -F:*)
+            Bash(gh api --field:*)
+            Bash(gh api --raw-field:*)
+            Bash(gh api --input:*)
+            Bash(npm publish:*)
+            Bash(pnpm publish:*)
+            Bash(npx:*)
+            Bash(pnpm dlx:*)
+            Bash(pnpm exec:*)
+            Bash(pnpm run:*)
+            Bash(node -e:*)
+            Bash(node --eval:*)
+            Bash(./node_modules/.bin/*)
+            Bash(node_modules/.bin/*)
+            Bash(env:*)
+            Bash(printenv:*)
+            Bash(git config:*)
+            Bash(git remote:*)
+            Bash(git -c:*)
+            Bash(git filter-branch:*)
+            Bash(git push --force:*)
+            Bash(git push -f:*)
+            Bash(git push --force-with-lease:*)
+            Bash(git push --delete:*)
+            Bash(git push -d:*)
+            Bash(git push --mirror:*)
+            Bash(git push origin --force:*)
+            Bash(git push origin -f:*)
+            Bash(git push origin --force-with-lease:*)
+            Bash(git push origin --delete:*)
+            Bash(git push origin -d:*)
+            Bash(git push origin --mirror:*)
+            Bash(python:*)
+            Bash(python3:*)
+            Bash(bash:*)
+            Bash(sh:*)
+            Bash(zsh:*)
+            Bash(perl:*)
+            Bash(ruby:*)
+            Bash(eval:*)
+            Bash(exec:*)
+            Bash(xargs:*)
+            Bash(sudo:*)
+            Bash(docker:*)
+            Bash(ssh:*)
+            Bash(scp:*)
+            Bash(nc:*)
+            Bash(openssl:*)
+            Edit(scripts/**)
+            Write(scripts/**)
+            Edit(.claude/settings*)
+            Write(.claude/settings*)
+            Edit(.github/**)
+            Write(.github/**)
+        run: |
+          set -euo pipefail
+
+          # Prove the validator still accepts the baseline and rejects the
+          # known-bad shapes before trusting it with this run's lists.
+          bash scripts/lib/validate-tool-list.test.sh
+
+          # Force-push / ref-delete forms the prefix denies above cannot all
+          # express (`git push origin main --force`, `+ref`, `:ref`) are
+          # caught by the PreToolUse hook's unattended-only pattern
+          # (scripts/lib/destructive-commands-regex.sh).
+          # A shell redirect (`> file`) is only permitted when an Edit rule
+          # covers a LITERAL target (probes P7, P7h): `Edit(**)` covers
+          # workspace redirects, and a target containing a shell variable is
+          # denied even when its expansion is covered. Nothing is allowed to
+          # write under $RUNNER_TEMP directly (an allow there would also cover
+          # the runner's GITHUB_ENV/GITHUB_PATH command files): the ledger and
+          # the retro digest are written through the allowlisted
+          # scripts/lib/loop-ledger-append.sh and write-retro-digest.sh.
+
+          if ! LISTS="$(bash scripts/lib/validate-tool-list.sh)"; then
+            echo "::error::Tool-list validation failed — see the errors above. Fix the baseline in this workflow or the caller's extra_allowed_tools input."
+            exit 1
+          fi
+          printf '%s\n' "${LISTS}" >> "$GITHUB_ENV"
+
+          echo "Allowed tools:"
+          printf '%s\n' "${LISTS}" | sed -n 's/^ALLOWED_TOOLS=//p' | tr ',' '\n' | sed 's/^/  + /'
+          echo "Disallowed tools:"
+          printf '%s\n' "${LISTS}" | sed -n 's/^DISALLOWED_TOOLS=//p' | tr ',' '\n' | sed 's/^/  - /'
+
+      # ---------------------------------------------------------------------
+      # 4. Toolchain. The local composite action installs Node, which the
+      #    Claude Code CLI needs, and is where YOUR dependency install belongs:
+      #    edit `.github/actions/setup-environment/action.yml` so the agent gets
+      #    a fully installed workspace, not just a checkout.
+      # ---------------------------------------------------------------------
+      - name: Setup environment
+        if: steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure
+        uses: ./.github/actions/setup-environment
+
+      # ---------------------------------------------------------------------
+      # 5. Claude Code CLI, pinned to the exact committed version.
+      # ---------------------------------------------------------------------
+      - name: Install Claude Code CLI (pinned)
+        if: steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure
+        run: |
+          set -euo pipefail
+
+          if [ -z "${CLAUDE_CLI_VERSION:-}" ]; then
+            echo "::error::CLAUDE_CLI_VERSION resolved empty. This must be an exact"
+            echo "::error::version committed in .github/workflows/agent-loop.yml."
+            echo "::error::Refusing to fall back to @latest — an unpinned CLI on a runner"
+            echo "::error::holding an Anthropic key and a write-capable App token is a"
+            echo "::error::supply-chain hazard (design note L2)."
+            exit 1
+          fi
+
+          echo "Installing @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}"
+          npm install -g "@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}"
+
+          INSTALLED="$(claude --version)"
+          echo "claude --version -> ${INSTALLED}"
+          case "${INSTALLED}" in
+            "${CLAUDE_CLI_VERSION}"*) echo "✅ Pinned version verified." ;;
+            *)
+              echo "::error::Installed CLI (${INSTALLED}) does not match the pin (${CLAUDE_CLI_VERSION})."
+              exit 1
+              ;;
+          esac
+
+      # ---------------------------------------------------------------------
+      # 6. Mint the App installation token IMMEDIATELY BEFORE the agent runs —
+      #    not at job start. The token has a 1-hour TTL and the steps above
+      #    (full clone, environment setup, global npm install) can eat several
+      #    minutes of it. The agent step is the only step that pushes, so
+      #    minting here maximises the remaining TTL for a loop that runs close
+      #    to its `timeout_minutes` ceiling (design note L2).
+      # ---------------------------------------------------------------------
+      - name: Mint GitHub App installation token
+        id: app-token
+        if: steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.UNATTENDED_AGENT_APP_ID }}
+          private-key: ${{ secrets.UNATTENDED_AGENT_PRIVATE_KEY }}
+
+      - name: Authenticate git and gh as the App identity
+        if: steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+
+          # `gh auth setup-git` installs gh as a git credential helper, so the
+          # token is never written into `.git/config` or a remote URL.
+          gh auth setup-git
+
+          # Attribute commits to the App's bot account. The numeric-id form is
+          # what links a commit to the bot on github.com; fall back to the plain
+          # noreply address if the lookup fails (it is cosmetic, never fatal).
+          BOT_ID="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id 2>/dev/null || true)"
+          if [ -n "${BOT_ID}" ]; then
+            EMAIL="${BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
+          else
+            EMAIL="${APP_SLUG}[bot]@users.noreply.github.com"
+            echo "::warning::Could not resolve the bot user id; using ${EMAIL}."
+          fi
+
+          git config --global user.name "${APP_SLUG}[bot]"
+          git config --global user.email "${EMAIL}"
+          echo "Committing as ${APP_SLUG}[bot] <${EMAIL}>"
+
+      # ---------------------------------------------------------------------
+      # 6b. Put the PreToolUse Bash hook OUT of the agent's reach (design
+      #     note C1, "Self-protection of the guard itself").
+      #
+      #     The workspace copy of `scripts/agent-precheck.sh` and its
+      #     `scripts/lib/*` are writable by the runner user, and the agent can
+      #     run code as that user (`node -p`, a build tool: probe P5), so a hash
+      #     check alone is only detective — the agent could tamper, act, and
+      #     restore. Instead:
+      #
+      #       1. Copy the hook and every tracked `scripts/lib/*` file from the
+      #          checked-out COMMIT (`git show "${GITHUB_SHA}:<path>"`, never
+      #          the working tree) into ${GUARD_DIR}, a root-owned, read-only
+      #          directory outside the workspace, and write a settings overlay
+      #          there whose PreToolUse Bash hook runs THAT copy. Step 7 passes
+      #          it with `--settings`, which the pinned CLI supports. Settings
+      #          hooks merge across sources, so the workspace hook from
+      #          `.claude/settings.json` still runs too; the relocated copy is
+      #          the one the agent cannot rewrite.
+      #       2. Record the expected SHA-256 of each file, computed from the
+      #          commit blobs, as a STEP OUTPUT. Step outputs live in the job
+      #          context, not in a runner file — unlike $RUNNER_TEMP or
+      #          $GITHUB_ENV, the agent cannot rewrite them.
+      #       3. Revoke the runner's sudo and stop the Docker daemon (docker
+      #          group membership is root-equivalent), so nothing the agent
+      #          runs can re-own or rewrite ${GUARD_DIR}. Nothing after this
+      #          step needs either.
+      #
+      #     ⚠️ Ordering constraint for the runner-hardening step (step -1): this step
+      #     NEEDS sudo, so that step must not be configured to disable sudo
+      #     ahead of it; this step performs the revocation itself, after the
+      #     relocation. Fails closed if sudo is unavailable.
+      # ---------------------------------------------------------------------
+      - name: Relocate the PreToolUse hook outside the workspace
+        id: guard
+        if: steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure
+        env:
+          GUARD_DIR: /opt/unattended-agent-guard
+        run: |
+          set -euo pipefail
+
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [ "${HEAD_SHA}" != "${GITHUB_SHA}" ]; then
+            echo "::error::Checked-out HEAD (${HEAD_SHA}) is not GITHUB_SHA (${GITHUB_SHA}); refusing to derive guard hashes from an unexpected commit."
+            exit 1
+          fi
+          if ! sudo -n true 2>/dev/null; then
+            echo "::error::sudo is unavailable, so the hook cannot be placed in a root-owned directory. If a runner-hardening step disabled sudo, it must run without that option — this step revokes sudo itself after relocating the hook."
+            exit 1
+          fi
+
+          # The files the relocated hook executes, plus `.claude/settings.json`
+          # (workspace-only; checked after the agent, never relocated).
+          RELOCATED=(scripts/agent-precheck.sh)
+          while IFS= read -r f; do RELOCATED+=("$f"); done \
+            < <(git ls-tree -r --name-only "${GITHUB_SHA}" -- scripts/lib/)
+          CHECKED=("${RELOCATED[@]}" .claude/settings.json)
+
+          sudo rm -rf "${GUARD_DIR}"
+          sudo install -d -o root -g root -m 0755 "${GUARD_DIR}"
+          for f in "${RELOCATED[@]}"; do
+            sudo install -d -o root -g root -m 0755 "${GUARD_DIR}/$(dirname "$f")"
+            git show "${GITHUB_SHA}:${f}" | sudo tee "${GUARD_DIR}/${f}" > /dev/null
+          done
+
+          jq -n --arg hook "bash ${GUARD_DIR}/scripts/agent-precheck.sh" \
+            '{disableAllHooks: false,
+              hooks: {PreToolUse: [{matcher: "Bash",
+                                    hooks: [{type: "command", command: $hook}]}]}}' \
+            | sudo tee "${GUARD_DIR}/settings.json" > /dev/null
+
+          sudo chown -R root:root "${GUARD_DIR}"
+          sudo find "${GUARD_DIR}" -type d -exec chmod 0555 {} +
+          sudo find "${GUARD_DIR}" -type f -exec chmod 0444 {} +
+
+          # Expected hashes from the commit blobs, then prove the relocated
+          # copy matches them before the agent starts.
+          MANIFEST=""
+          for f in "${CHECKED[@]}"; do
+            SUM="$(git show "${GITHUB_SHA}:${f}" | sha256sum | cut -d' ' -f1)"
+            MANIFEST+="${SUM}  ${f}"$'\n'
+          done
+          for f in "${RELOCATED[@]}"; do
+            WANT="$(git show "${GITHUB_SHA}:${f}" | sha256sum | cut -d' ' -f1)"
+            GOT="$(sha256sum "${GUARD_DIR}/${f}" | cut -d' ' -f1)"
+            if [ "${WANT}" != "${GOT}" ]; then
+              echo "::error::Relocated ${f} does not match the commit blob."
+              exit 1
+            fi
+          done
+
+          {
+            echo "dir=${GUARD_DIR}"
+            echo "settings=${GUARD_DIR}/settings.json"
+            echo "manifest<<GUARD_MANIFEST_EOF"
+            printf '%s' "${MANIFEST}"
+            echo "GUARD_MANIFEST_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          # Close the two ways back to root for the rest of the job.
+          sudo systemctl stop docker.socket docker.service 2>/dev/null || true
+          sudo rm -f /etc/sudoers.d/runner
+          if sudo -n true 2>/dev/null; then
+            echo "::error::sudo is still available after revoking /etc/sudoers.d/runner; the relocated hook would be rewritable. Failing closed."
+            exit 1
+          fi
+          if docker info > /dev/null 2>&1; then
+            echo "::error::The Docker daemon is still reachable; a container could re-own ${GUARD_DIR}. Failing closed."
+            exit 1
+          fi
+
+          echo "Relocated hook files (expected SHA-256 from ${GITHUB_SHA}):"
+          printf '%s' "${MANIFEST}"
+          echo "✅ ${GUARD_DIR} is root-owned and read-only; sudo and Docker are off for the rest of the job."
+
+      # ---------------------------------------------------------------------
+      # 7. Run the loop agent.
+      #
+      #    Permissions are an explicit allowlist plus a deny list (design
+      #    note C1), assembled and validated in step 3b. In headless
+      #    `-p` mode a tool call outside the allowlist is denied rather than
+      #    prompted (probe P1/P1b), deny beats allow (P2), and compound commands
+      #    are decided per segment (P3) — so an unanticipated call fails loudly
+      #    in the transcript instead of hanging or running. There is NO
+      #    permission-bypass flag on this invocation, and there must not be one.
+      #
+      #    `--setting-sources project` loads only the committed
+      #    `.claude/settings.json` (no user/local settings files the agent could
+      #    write mid-run); `--settings` adds the overlay from step 6b whose
+      #    PreToolUse Bash hook runs the root-owned copy of
+      #    `scripts/agent-precheck.sh`. That hook fires regardless of
+      #    permission mode and blocks with exit 2; with UNATTENDED_RUN=1 it also
+      #    blocks curl/wget, every `gh secret` verb, and force/ref-delete pushes.
+      #
+      #    The workflow-command files (GITHUB_ENV, GITHUB_PATH, GITHUB_OUTPUT,
+      #    GITHUB_STEP_SUMMARY) are unset for the CLI process: the agent has no
+      #    use for them, and a write to GITHUB_ENV/GITHUB_PATH would steer
+      #    every later step. (Hygiene only — the files still exist under
+      #    $RUNNER_TEMP for anything that goes looking.)
+      # ---------------------------------------------------------------------
+      - name: Run the loop agent
+        id: agent
+        if: steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Every write goes through the App token, never the default token.
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          # Read-only companion, scoped by the CALLING JOB's `permissions:`.
+          # The App token's scopes come from the App INSTALLATION
+          # (contents:write + pull_requests:write) and are NOT influenced by
+          # that block, so a loop granted a read scope the App does not hold —
+          # `actions: read`, for example — could not reach it at all
+          # until this token was exported. `gh` prefers `GH_TOKEN` whenever it
+          # is set, so this is inert by default: a caller that needs the extra
+          # scope runs `scripts/lib/gh-actions-read.sh <list|view|download|rerun>`,
+          # which sets GH_TOKEN from GITHUB_TOKEN for that one `gh run` call. (A
+          # leading `GH_TOKEN=... gh run` assignment is DENIED by the allowlist —
+          # probe P4a.) Writes are unaffected and still authenticate as the App.
+          GITHUB_TOKEN: ${{ github.token }}
+          PROMPT_PATH: ${{ inputs.prompt_path }}
+          # A loop that needs a third-party credential (an issue tracker, say)
+          # should get it the way a write to GitHub does: declared per loop and
+          # exported here ONLY for the loop that asked, never to all of them
+          # (design note C3). Add its name to SCRUB_SECRET_NAMES in all three
+          # places below when you do, and its host to the egress list.
+          UNATTENDED_PR_CAP: ${{ steps.backpressure.outputs.cap }}
+          UNATTENDED_OPEN_PRS: ${{ steps.backpressure.outputs.open_prs }}
+          # `true` only for a `run_on_backpressure` loop that got here despite a
+          # full queue. Its prompt must suppress the PR-opening half and
+          # still do the part that has to happen regardless — the digest.
+          UNATTENDED_BACKPRESSURE_SKIP: ${{ steps.backpressure.outputs.skip }}
+          # Skills branch on this to take their documented "unattended mode"
+          # path (never merge, no AskUserQuestion, ledger before exit).
+          UNATTENDED_RUN: "1"
+          # Read via the environment, never interpolated into the script below —
+          # a `${{ }}` expansion inside `run:` is a shell-injection surface.
+          LOOP_MODEL: ${{ inputs.model }}
+          GUARD_SETTINGS: ${{ steps.guard.outputs.settings }}
+          # Drop non-essential CLI traffic (telemetry, error reporting, update
+          # checks) so the egress allowlist (step -1) only needs the API.
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+        run: |
+          set -euo pipefail
+
+          LEDGER="${RUNNER_TEMP}/loop-ledger.jsonl"
+          LOG="${RUNNER_TEMP}/agent-output.log"
+
+          # The agent appends its own ledger entry here before exiting.
+          : > "${LEDGER}"
+          export LOOP_LEDGER_FILE="${LEDGER}"
+
+          PROMPT="$(cat "${PROMPT_PATH}")"
+          echo "Running loop '${LOOP_NAME}' from ${PROMPT_PATH} ($(wc -l < "${PROMPT_PATH}") lines)"
+
+          # An empty `model` input omits the flag, so the invocation stays
+          # byte-identical to the unset case (design note L2 requires the
+          # loops not to diverge silently — an explicit per-loop input is
+          # the non-silent way to differ).
+          MODEL_ARGS=()
+          if [ -n "${LOOP_MODEL:-}" ]; then
+            MODEL_ARGS=(--model "${LOOP_MODEL}")
+            echo "Model override: ${LOOP_MODEL} (top-level agent only; subagents keep their own pins)"
+          else
+            echo "Model: CLI default (no --model flag passed)"
+          fi
+
+          # Step 3b exported both lists; step 6b produced the overlay. Refuse to
+          # start with either missing — an empty allowlist or a missing hook
+          # overlay must never degrade into a looser run.
+          if [ -z "${ALLOWED_TOOLS:-}" ] || [ -z "${DISALLOWED_TOOLS:-}" ]; then
+            echo "::error::ALLOWED_TOOLS / DISALLOWED_TOOLS are not set; the Assemble tool lists step must run first."
+            exit 1
+          fi
+          if [ -z "${GUARD_SETTINGS:-}" ] || [ ! -f "${GUARD_SETTINGS}" ]; then
+            echo "::error::Relocated hook settings overlay not found; refusing to run the agent without it."
+            exit 1
+          fi
+
+          set +e
+          env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY \
+            claude -p "${PROMPT}" "${MODEL_ARGS[@]}" \
+              --setting-sources project \
+              --settings "${GUARD_SETTINGS}" \
+              --allowedTools "${ALLOWED_TOOLS}" \
+              --disallowedTools "${DISALLOWED_TOOLS}" \
+              2>&1 | tee "${LOG}"
+          AGENT_EXIT="${PIPESTATUS[0]}"
+          set -e
+
+          echo "Agent exited with ${AGENT_EXIT}"
+          exit "${AGENT_EXIT}"
+
+      # ---------------------------------------------------------------------
+      # 7b. Verify the guard was not tampered with. Runs whether the agent
+      #     passed or failed, and fails the run on:
+      #       - ANY difference between the expected hashes (step 6b's output,
+      #         computed from the commit blobs before the agent started) and
+      #         the relocated copies in the root-owned guard directory, or any
+      #         file added to / removed from the relocated `scripts/lib/`;
+      #       - ANY uncommitted modification of the WORKSPACE copies of the
+      #         hook, `scripts/lib/*` and `.claude/settings.json` (modified,
+      #         added, deleted or untracked, judged against the workspace HEAD).
+      #
+      #     Why two different tests: the relocated copy is what the hook
+      #     actually executes and nothing legitimate can change it, so it must
+      #     equal the GITHUB_SHA blobs. The workspace copy legitimately moves:
+      #     loops fetch and `git switch` onto a newer `main`, which can carry a
+      #     newer `scripts/lib/*`, so "equals the GITHUB_SHA blob" would turn
+      #     green runs red. What must never happen there is an edit the agent
+      #     did not commit; a COMMITTED change to these paths can only leave
+      #     the runner as a PR, where the unattended path guard and the
+      #     protected-path ruleset stop it. Each workspace file's on-disk
+      #     content is also hashed against its HEAD blob (`git hash-object
+      #     --no-filters`), so an `update-index --assume-unchanged` or
+      #     `--skip-worktree` flag cannot hide an edit from `git status`. git
+      #     runs with an empty environment, no global/system config and
+      #     fsmonitor/hooks/external-diff disabled, because `.git/config` and
+      #     anything appended to GITHUB_ENV (e.g. GIT_DIR) are agent-writable.
+      #
+      #     Expected values come ONLY from the step output, never from
+      #     $RUNNER_TEMP, $GITHUB_ENV or a re-read of `.git` (the agent can
+      #     write all three). `bash -p` ignores BASH_ENV and PATH is pinned, so
+      #     a variable or path the agent planted for later steps does not run
+      #     here. Honest limit: this is detective. An agent that already has a
+      #     code-execution primitive can steer later steps in ways this cannot
+      #     rule out (e.g. LD_PRELOAD via GITHUB_ENV); the preventive control
+      #     is the root-owned copy plus sudo/Docker revocation in step 6b.
+      # ---------------------------------------------------------------------
+      - name: Verify the hook and scripts/lib are untouched
+        if: always() && steps.guard.outcome == 'success'
+        shell: /bin/bash --noprofile --norc -p -euo pipefail {0}
+        env:
+          GUARD_DIR: ${{ steps.guard.outputs.dir }}
+          GUARD_MANIFEST: ${{ steps.guard.outputs.manifest }}
+          # Step-level values win over anything the agent appended to
+          # GITHUB_ENV; read these rather than the ambient GITHUB_* variables.
+          WORKSPACE: ${{ github.workspace }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+          cd "${WORKSPACE}" || exit 1
+
+          FAILED=0
+          EXPECTED_LIB=""
+          WS_PATHS=()
+          while IFS= read -r line; do
+            [ -n "${line}" ] || continue
+            WANT="${line%%  *}"
+            FILE="${line#*  }"
+            WS_PATHS+=("${FILE}")
+            case "${FILE}" in scripts/lib/*) EXPECTED_LIB+="${FILE}"$'\n' ;; esac
+
+            # `.claude/settings.json` is workspace-only, never relocated.
+            if [ "${FILE}" != ".claude/settings.json" ]; then
+              RL="$(sha256sum "${GUARD_DIR}/${FILE}" 2>/dev/null | cut -d' ' -f1 || true)"
+              if [ "${RL}" != "${WANT}" ]; then
+                echo "::error::Relocated ${GUARD_DIR}/${FILE} differs from commit ${COMMIT_SHA} (want ${WANT}, got ${RL:-missing})."
+                FAILED=1
+              fi
+            fi
+          done <<< "${GUARD_MANIFEST}"
+
+          # Nothing may have been ADDED next to the relocated hook's lib.
+          WANT_LIB="$(printf '%s' "${EXPECTED_LIB}" | sort)"
+          GOT_RL_LIB="$(cd "${GUARD_DIR}" && find scripts/lib -type f | sort)"
+          if [ "${GOT_RL_LIB}" != "${WANT_LIB}" ]; then
+            echo "::error::Relocated scripts/lib/ file set changed during the run:"
+            diff <(printf '%s\n' "${WANT_LIB}") <(printf '%s\n' "${GOT_RL_LIB}") || true
+            FAILED=1
+          fi
+
+          # Workspace: no uncommitted modification against the workspace HEAD.
+          # `.git` must be the checkout's own directory, not a gitfile or a
+          # symlink pointing git at a repository the agent prepared.
+          if [ -L "${WORKSPACE}/.git" ] || [ ! -d "${WORKSPACE}/.git" ]; then
+            echo "::error::${WORKSPACE}/.git is not a plain directory; cannot trust any git answer."
+            exit 1
+          fi
+          # Fixed PATH (not the step's, in case it was widened), explicit
+          # git-dir/work-tree from the step-level WORKSPACE (GITHUB_WORKSPACE
+          # in the environment could have been appended to GITHUB_ENV), and
+          # replace refs ignored so a planted `refs/replace/*` cannot swap the
+          # HEAD blobs compared below.
+          safe_git() {
+            env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 \
+              GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1 \
+              git --no-replace-objects --git-dir="${WORKSPACE}/.git" --work-tree="${WORKSPACE}" \
+              -c core.worktree= -c core.fsmonitor=false -c core.hooksPath=/dev/null \
+              -c core.untrackedCache=false -c diff.external= "$@"
+          }
+          WS_CHECK=(scripts/agent-precheck.sh scripts/lib .claude/settings.json)
+          if ! PORCELAIN="$(safe_git status --porcelain --untracked-files=all --ignored=matching -- "${WS_CHECK[@]}")"; then
+            echo "::error::git status failed in the workspace; cannot establish that the hook files are unmodified."
+            FAILED=1
+          elif [ -n "${PORCELAIN}" ]; then
+            echo "::error::Uncommitted change to the hook, scripts/lib/ or .claude/settings.json in the workspace:"
+            printf '%s\n' "${PORCELAIN}"
+            FAILED=1
+          fi
+          if ! safe_git diff --quiet --no-ext-diff --no-textconv HEAD -- "${WS_CHECK[@]}"; then
+            echo "::error::Workspace hook files differ from the workspace HEAD (git diff HEAD)."
+            FAILED=1
+          fi
+          # On-disk content vs the HEAD blob, file by file: defeats an
+          # assume-unchanged / skip-worktree flag hiding an edit from status.
+          WS_HEAD_FILES="$(safe_git ls-tree -r --name-only HEAD -- "${WS_CHECK[@]}" | sort)"
+          WS_DISK_FILES="$( { find scripts/lib -type f; for f in scripts/agent-precheck.sh .claude/settings.json; do if [ -e "${f}" ] || [ -L "${f}" ]; then echo "${f}"; fi; done; } | sort)"
+          if [ "${WS_DISK_FILES}" != "${WS_HEAD_FILES}" ]; then
+            echo "::error::Workspace hook file set differs from the workspace HEAD:"
+            diff <(printf '%s\n' "${WS_HEAD_FILES}") <(printf '%s\n' "${WS_DISK_FILES}") || true
+            FAILED=1
+          fi
+          while IFS= read -r f; do
+            [ -n "${f}" ] || continue
+            if [ -L "${f}" ] || [ ! -f "${f}" ]; then
+              echo "::error::Workspace ${f} is not a regular file."
+              FAILED=1
+              continue
+            fi
+            WANT_BLOB="$(safe_git rev-parse "HEAD:${f}" 2>/dev/null || true)"
+            GOT_BLOB="$(safe_git hash-object --no-filters -- "${f}" 2>/dev/null || true)"
+            if [ -z "${WANT_BLOB}" ] || [ "${WANT_BLOB}" != "${GOT_BLOB}" ]; then
+              echo "::error::Workspace ${f} differs from its HEAD blob (want ${WANT_BLOB:-missing}, got ${GOT_BLOB:-unreadable})."
+              FAILED=1
+            fi
+          done <<< "${WS_HEAD_FILES}"
+          if [ "${#WS_PATHS[@]}" -eq 0 ]; then
+            echo "::error::The guard manifest is empty; nothing was verified."
+            FAILED=1
+          fi
+
+          if [ "${FAILED}" -ne 0 ]; then
+            echo "::error::The PreToolUse hook or its lib changed during the agent run — treat this run as compromised."
+            exit 1
+          fi
+          echo "✅ Relocated hook and scripts/lib/ match ${COMMIT_SHA}; workspace copies carry no uncommitted change."
+
+      # ---------------------------------------------------------------------
+      # 7c. Scrub secrets from everything the artifact upload carries
+      #     (design note C3). GitHub masks registered
+      #     secrets in the UI log but NOT inside an uploaded artifact, and the
+      #     transcript, the ledger and the retro digest are all agent-written.
+      #
+      #     `scripts/lib/scrub-secrets.sh` replaces the plain, base64/base64url,
+      #     URL-encoded and hex forms of each value below with
+      #     `[REDACTED:<NAME>]` (fixed-string, so regex/sed metacharacters in a
+      #     value are literal), then `grep -F`s every form again and exits 1 if
+      #     anything remains. A failure here SKIPS the upload (fail closed: a
+      #     transcript that still holds a secret must not become an artifact)
+      #     and turns the run red; the ledger finalisation below still runs.
+      #
+      #     Runs before the ledger finalisation on purpose: those steps only
+      #     append fixed-string entries and then `cat` the ledger to the UI log,
+      #     which should see the scrubbed file. Like step 7b it runs under
+      #     `bash -p` with a pinned PATH and uses the root-owned relocated copy
+      #     of the script when the guard step ran (that is every run in which
+      #     the agent ran); otherwise no agent ran and the workspace is the
+      #     checked-out commit. Values come from step-level `env:`, which wins
+      #     over anything appended to GITHUB_ENV; the script never prints them.
+      # ---------------------------------------------------------------------
+      - name: Scrub secrets from the agent transcript
+        id: scrub
+        if: always()
+        shell: /bin/bash --noprofile --norc -p -euo pipefail {0}
+        env:
+          SCRUB_SECRET_NAMES: ANTHROPIC_API_KEY APP_TOKEN GITHUB_TOKEN
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GUARD_DIR: ${{ steps.guard.outputs.dir }}
+          WORKSPACE: ${{ github.workspace }}
+          ARTIFACT_DIR: ${{ runner.temp }}
+        run: |
+          export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+          unset BASH_ENV ENV
+          SCRIPT="${WORKSPACE}/scripts/lib/scrub-secrets.sh"
+          if [ -n "${GUARD_DIR}" ] && [ -f "${GUARD_DIR}/scripts/lib/scrub-secrets.sh" ]; then
+            SCRIPT="${GUARD_DIR}/scripts/lib/scrub-secrets.sh"
+          fi
+          echo "Using ${SCRIPT}"
+          # All three files are agent-written. A symlink (or a directory, FIFO,
+          # …) in their place could point the scrub's in-place rewrite, and
+          # the upload, at a file outside $RUNNER_TEMP. Fail closed: a failure
+          # here skips the upload. Re-checked right before the upload too.
+          BAD=0
+          for f in agent-output.log loop-ledger.jsonl retro-digest.json; do
+            P="${ARTIFACT_DIR}/${f}"
+            if [ -L "${P}" ] || { [ -e "${P}" ] && [ ! -f "${P}" ]; }; then
+              echo "::error::${P} exists but is a symlink or not a regular file; refusing to scrub or upload it. Treat this run as compromised."
+              BAD=1
+            fi
+          done
+          [ "${BAD}" -eq 0 ] || exit 1
+          # Every path the upload step below carries. Keep the two lists in step.
+          bash -p "${SCRIPT}" scrub \
+            "${ARTIFACT_DIR}/agent-output.log" \
+            "${ARTIFACT_DIR}/loop-ledger.jsonl" \
+            "${ARTIFACT_DIR}/retro-digest.json"
+
+      # The checkout does not persist a credential (`persist-credentials:
+      # false`) and `gh auth setup-git` installs a credential HELPER, not a
+      # token, so neither git config file should ever hold one. Fail closed if
+      # the agent (or anything else) wrote one there. Not uploaded, so this does
+      # not gate the upload; it turns the run red.
+      - name: Verify no token persisted in git config
+        if: always()
+        shell: /bin/bash --noprofile --norc -p -euo pipefail {0}
+        env:
+          SCRUB_SECRET_NAMES: ANTHROPIC_API_KEY APP_TOKEN GITHUB_TOKEN
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GUARD_DIR: ${{ steps.guard.outputs.dir }}
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+          unset BASH_ENV ENV
+          SCRIPT="${WORKSPACE}/scripts/lib/scrub-secrets.sh"
+          if [ -n "${GUARD_DIR}" ] && [ -f "${GUARD_DIR}/scripts/lib/scrub-secrets.sh" ]; then
+            SCRIPT="${GUARD_DIR}/scripts/lib/scrub-secrets.sh"
+          fi
+          if ! bash -p "${SCRIPT}" check "${WORKSPACE}/.git/config" "${HOME}/.gitconfig"; then
+            echo "::error::A token is persisted in .git/config or ~/.gitconfig. Treat this run as compromised and rotate the affected credential."
+            exit 1
+          fi
+
+      # ---------------------------------------------------------------------
+      # 8. Ledger finalisation. A crashed loop must never be silently
+      #    swallowed, and a green loop that forgot to write must not look like
+      #    it never ran.
+      # ---------------------------------------------------------------------
+      - name: Record `aborted` ledger entry (crash path)
+        if: failure()
+        run: |
+          set -euo pipefail
+          LEDGER="${RUNNER_TEMP}/loop-ledger.jsonl"
+          # Never write through an agent-planted symlink.
+          if [ -L "${LEDGER}" ] || { [ -e "${LEDGER}" ] && [ ! -f "${LEDGER}" ]; }; then
+            echo "::error::${LEDGER} is a symlink or not a regular file; not appending to it."
+            exit 1
+          fi
+          touch "${LEDGER}"
+
+          # Appended unconditionally on failure, even if the agent already
+          # wrote an entry: the run DID abort, and that fact is what a reader
+          # needs. Consumers treat the LAST line for a given run_url as the
+          # terminal state (see .claude/loop-ledgers/README.md).
+          jq -cn \
+            --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg loop "${LOOP_NAME}" \
+            --arg run_url "${RUN_URL}" \
+            '{ts: $ts, loop: $loop, run_url: $run_url, outcome: "aborted",
+              prs: [], issues: [], missing_context: [], retries: [],
+              rule_friction: [],
+              surprises: ["run failed; aborted entry synthesized by agent-loop.yml — see the run log"]}' \
+            >> "${LEDGER}"
+
+      - name: Finalize ledger
+        if: always()
+        run: |
+          set -euo pipefail
+          LEDGER="${RUNNER_TEMP}/loop-ledger.jsonl"
+          # Never write through an agent-planted symlink.
+          if [ -L "${LEDGER}" ] || { [ -e "${LEDGER}" ] && [ ! -f "${LEDGER}" ]; }; then
+            echo "::error::${LEDGER} is a symlink or not a regular file; not appending to it."
+            exit 1
+          fi
+          touch "${LEDGER}"
+
+          if [ ! -s "${LEDGER}" ]; then
+            echo "::warning::No ledger entry was written; synthesizing a \`noop\` entry."
+            jq -cn \
+              --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --arg loop "${LOOP_NAME}" \
+              --arg run_url "${RUN_URL}" \
+              '{ts: $ts, loop: $loop, run_url: $run_url, outcome: "noop",
+                prs: [], issues: [], missing_context: [], retries: [],
+                rule_friction: [],
+                surprises: ["agent wrote no ledger entry; noop synthesized by agent-loop.yml"]}' \
+              >> "${LEDGER}"
+          fi
+
+          # Reject malformed JSONL now rather than letting whoever reads the
+          # ledger choke on it a week later.
+          if ! jq -e . "${LEDGER}" > /dev/null; then
+            echo "::error::Ledger at ${LEDGER} is not valid JSONL. Contents follow:"
+            cat "${LEDGER}"
+            exit 1
+          fi
+
+          echo "--- ledger ---"
+          cat "${LEDGER}"
+          echo "--------------"
+
+      # The ledger is the required artifact; `agent-output.log` rides along
+      # because a human debugging an unattended run wants the full transcript,
+      # and the Actions UI log truncates long lines; `retro-digest.json` is the
+      # optional digest a reporting loop writes for a later job in its caller
+      # to post (most loops never write it). ⚠️ GitHub masks registered secrets
+      # in the UI log but NOT inside an uploaded artifact; step 7c scrubs the
+      # known secret values from all three files first, and this upload is
+      # SKIPPED if that scrub failed, or if any of the three is a symlink or
+      # not a regular file. The upload reads the private no-dereference copies
+      # staged (and re-checked for secrets) by the step above. Artifact access
+      # matches repo read access.
+      # The Claude CLI's own session directory under `~` is deliberately NOT
+      # uploaded — keep it that way. Nothing outside the three paths below
+      # should be added without adding it to step 7c's list too.
+      # `if-no-files-found: warn` because a backpressure skip produces the
+      # ledger with no transcript.
+      # Stage the upload from a private copy. The agent step has exited, but a
+      # background process it left behind could still swap a file for a
+      # symlink (which `upload-artifact` would follow) or rewrite it after the
+      # scrub. This step narrows that residual, it does not close it: it
+      # re-checks the originals, copies them with `cp -P` (a symlink is copied
+      # as a symlink, never dereferenced) into a fresh `mktemp -d` directory,
+      # re-checks the COPIES are regular files, and re-runs the secret check
+      # (`scrub-secrets.sh check`) on the copies, which are what gets
+      # uploaded. File names inside the artifact are unchanged.
+      - name: Stage artifact files (no-dereference copy)
+        id: artifact-files
+        if: always()
+        shell: /bin/bash --noprofile --norc -p -euo pipefail {0}
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}
+          SCRUB_SECRET_NAMES: ANTHROPIC_API_KEY APP_TOKEN GITHUB_TOKEN
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GUARD_DIR: ${{ steps.guard.outputs.dir }}
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+          unset BASH_ENV ENV
+          SCRIPT="${WORKSPACE}/scripts/lib/scrub-secrets.sh"
+          if [ -n "${GUARD_DIR}" ] && [ -f "${GUARD_DIR}/scripts/lib/scrub-secrets.sh" ]; then
+            SCRIPT="${GUARD_DIR}/scripts/lib/scrub-secrets.sh"
+          fi
+          FILES=(agent-output.log loop-ledger.jsonl retro-digest.json)
+          BAD=0
+          for f in "${FILES[@]}"; do
+            P="${ARTIFACT_DIR}/${f}"
+            if [ -L "${P}" ] || { [ -e "${P}" ] && [ ! -f "${P}" ]; }; then
+              echo "::error::${P} exists but is a symlink or not a regular file; not uploading."
+              BAD=1
+            fi
+          done
+          [ "${BAD}" -eq 0 ] || exit 1
+
+          STAGE="$(mktemp -d "${ARTIFACT_DIR}/artifact-stage.XXXXXX")"
+          COPIES=()
+          for f in "${FILES[@]}"; do
+            if [ -e "${ARTIFACT_DIR}/${f}" ] || [ -L "${ARTIFACT_DIR}/${f}" ]; then
+              cp -P -- "${ARTIFACT_DIR}/${f}" "${STAGE}/${f}"
+              if [ -L "${STAGE}/${f}" ] || [ ! -f "${STAGE}/${f}" ]; then
+                echo "::error::The staged copy of ${f} is not a regular file; not uploading."
+                BAD=1
+              fi
+              COPIES+=("${STAGE}/${f}")
+            fi
+          done
+          [ "${BAD}" -eq 0 ] || exit 1
+          if [ "${#COPIES[@]}" -gt 0 ] && ! bash -p "${SCRIPT}" check "${COPIES[@]}"; then
+            echo "::error::A secret value is present in a staged artifact file; not uploading. Treat this run as compromised."
+            exit 1
+          fi
+          echo "dir=${STAGE}" >> "$GITHUB_OUTPUT"
+          echo "Staged ${#COPIES[@]} file(s) in ${STAGE}."
+
+      - name: Upload ledger artifact
+        if: always() && steps.scrub.outcome != 'failure' && steps.artifact-files.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: loop-ledger-${{ inputs.loop_name }}-${{ github.run_id }}
+          # The staged copies, not the originals; the artifact's file names
+          # stay `loop-ledger.jsonl`, `agent-output.log`, `retro-digest.json`.
+          path: |
+            ${{ steps.artifact-files.outputs.dir }}/loop-ledger.jsonl
+            ${{ steps.artifact-files.outputs.dir }}/agent-output.log
+            ${{ steps.artifact-files.outputs.dir }}/retro-digest.json
+          if-no-files-found: warn
+          retention-days: 90
+
+      # The job summary is written ONLY from fixed strings and workflow-owned
+      # values (inputs, step outcomes, the pinned CLI version) — never from
+      # agent output (design note C3). The ledger used to be `cat`ed in
+      # here verbatim; now only its last `outcome`, matched against the closed
+      # list from `.claude/loop-ledgers/README.md`, is shown, and the full
+      # ledger lives in the (scrubbed) artifact.
+      - name: Run summary
+        if: always() && (steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure)
+        env:
+          SUMMARY_LOOP_NAME: ${{ inputs.loop_name }}
+          PROMPT_PATH: ${{ inputs.prompt_path }}
+          OPEN_PRS: ${{ steps.backpressure.outputs.open_prs }}
+          PR_CAP: ${{ steps.backpressure.outputs.cap }}
+          AGENT_OUTCOME: ${{ steps.agent.outcome }}
+          SCRUB_OUTCOME: ${{ steps.scrub.outcome }}
+          LEDGER: ${{ runner.temp }}/loop-ledger.jsonl
+          SUMMARY_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          OUTCOME="$(jq -rs 'last | .outcome? // empty' "${LEDGER}" 2>/dev/null || true)"
+          case "${OUTCOME}" in
+            done | noop | skipped_backpressure | aborted) ;;
+            *) OUTCOME="(unrecognised; see the artifact)" ;;
+          esac
+          case "${CLAUDE_CLI_VERSION}" in
+            *[!0-9.]*) CLI="(unexpected value)" ;;
+            *) CLI="${CLAUDE_CLI_VERSION}" ;;
+          esac
+          {
+            echo "### ${SUMMARY_LOOP_NAME}"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Prompt | \`${PROMPT_PATH}\` |"
+            echo "| CLI | \`@anthropic-ai/claude-code@${CLI}\` |"
+            echo "| Open \`unattended\` PRs at start | ${OPEN_PRS} / ${PR_CAP} |"
+            echo "| Agent step | ${AGENT_OUTCOME} |"
+            echo "| Secret scrub | ${SCRUB_OUTCOME} |"
+            echo "| Last ledger outcome | ${OUTCOME} |"
+            echo
+            echo "Full ledger and transcript: artifact \`loop-ledger-${SUMMARY_LOOP_NAME}-${SUMMARY_RUN_ID}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
