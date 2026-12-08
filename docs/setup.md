@@ -11,19 +11,19 @@ permission to create a GitHub App there.
 
 Copy this repository's contents into yours, keeping the paths:
 
-| Path                                             | What it is                                                     |
-| ------------------------------------------------ | -------------------------------------------------------------- |
-| `.github/workflows/agent-loop.yml`               | The runtime every loop calls.                                  |
-| `.github/workflows/loop-smoke.yml`               | The example loop.                                              |
-| `.github/workflows/ci.yml`                       | Script tests and the guardrail checks.                         |
-| `.github/workflows/unattended-path-guard.yml`    | Pull-request tripwire for protected paths.                     |
-| `.github/actions/setup-environment/`             | Toolchain install. You will edit this.                         |
-| `.github/unattended-forbidden-names`             | Secret names no loop workflow may mention. You will edit this. |
-| `scripts/agent-precheck.sh`, `scripts/lib/`      | The PreToolUse hook and the helper scripts, with their tests.  |
-| `.claude/settings.json`                          | Registers the hook. Merge it into yours if you have one.       |
-| `.claude/rules/agent-autonomy.md`                | The policy loops run under.                                    |
-| `.claude/loop-prompts/`, `.claude/loop-ledgers/` | Prompts, and the ledger schema.                                |
-| `.gitignore` entries                             | Two scratch file names the agent writes and deletes.           |
+| Path                                          | What it is                                                     |
+| --------------------------------------------- | -------------------------------------------------------------- |
+| `.github/workflows/agent-loop.yml`            | The runtime every loop calls.                                  |
+| `.github/workflows/loop-smoke.yml`            | The example loop.                                              |
+| `.github/workflows/ci.yml`                    | Script tests and the guardrail checks.                         |
+| `.github/workflows/unattended-path-guard.yml` | Pull-request tripwire for protected paths.                     |
+| `.github/actions/setup-environment/`          | Toolchain install. You will edit this.                         |
+| `.github/unattended-forbidden-names`          | Secret names no loop workflow may mention. You will edit this. |
+| `scripts/agent-precheck.sh`, `scripts/lib/`   | The PreToolUse hook and the helper scripts, with their tests.  |
+| `.claude/settings.json`                       | Registers the hook. Merge it into yours if you have one.       |
+| `.claude/rules/agent-autonomy.md`             | The policy loops run under.                                    |
+| `.claude/loop-prompts/`, `loop-ledgers/`      | Prompts, and the ledger schema.                                |
+| `.gitignore` entries                          | Two scratch file names the agent writes and deletes.           |
 
 Copy rather than call the workflow from this repository: `agent-loop.yml` runs
 the scripts and the local action from _your_ checkout.
@@ -154,11 +154,13 @@ Actions → "Loop — smoke" → Run workflow. A good run:
 
 - finishes in a few minutes with a green job;
 - opens one pull request, authored by your App, labelled `unattended` and
-  `smoke`, adding one line to `.claude/loop-ledgers/smoke.jsonl`;
+  `smoke`, adding one line to `loop-ledgers/smoke.jsonl`;
 - uploads an artifact `loop-ledger-smoke-<run id>` holding the ledger and the
   transcript;
 - shows `Secret scrub: success` and `Last ledger outcome: done` in the run
   summary;
+- carries no harden-runner notice saying runtime security is disabled. If it
+  does, the egress block is not running in this repository (step 7 says why);
 - makes the `Unattended Path Guard` job on that pull request log
   `PR #<n> is App-attributed` and pass. If the log says `not App-attributed`,
   the bot login from step 4 is wrong. Fix it before anything else: with a
@@ -192,10 +194,13 @@ a missing host fails the run, sometimes in a confusing place.
 6. Change the policy back to `block`, delete the marker file, and run each
    loop once more. Confirm the artifact still uploads.
 
-harden-runner is a third-party action from StepSecurity. When this was
-written its free tier covered public repositories only, and a private
-repository needed a paid StepSecurity plan. Check the current terms before
-you depend on it.
+harden-runner is a third-party action from StepSecurity, free for public
+repositories. **In a private repository it enforces nothing unless the
+account has a StepSecurity trial or subscription.** The step still succeeds
+and the job stays green. The only sign is a notice in the run summary: "Your
+GitHub Actions Runtime Security is currently disabled". Nothing in this
+repository detects that, so read the summary of the first run in every
+repository, and again whenever your plan changes.
 
 ## 8. Add a real loop
 

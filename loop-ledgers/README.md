@@ -7,6 +7,11 @@ a person, it is how you find out that a prompt, a skill or a rule is wrong.
 
 Policy: `.claude/rules/agent-autonomy.md`. Design: `docs/design-notes.md`, L5.
 
+This directory sits at the top of the repository and not under `.claude/` on
+purpose. At the pinned CLI version a headless agent cannot write under
+`.claude/`, whatever the tool lists allow, so a ledger kept there would never
+be updated (`docs/cli-permission-probes.md`, "Observed in scheduled runs").
+
 ---
 
 ## Schema
@@ -104,7 +109,7 @@ Two destinations, for two different readers:
 | Destination                                                                                | Written when                                                       | Read by                                                  |
 | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | -------------------------------------------------------- |
 | Workflow artifact `loop-ledger-<loop>-<run_id>` (`loop-ledger.jsonl` + `agent-output.log`) | **every** run, including no-ops and skips                          | anyone debugging a run; a reporting loop, if you add one |
-| `.claude/loop-ledgers/<loop>.jsonl` in this directory                                      | only on runs that open a PR — the entry is appended **in that PR** | people reading history in git                            |
+| `loop-ledgers/<loop>.jsonl` in this directory                                              | only on runs that open a PR — the entry is appended **in that PR** | people reading history in git                            |
 
 The split is a trade-off: a no-op run has no PR to carry a commit, and a loop
 that pushed a commit just to record "I did nothing" would spend a write to the
@@ -165,7 +170,7 @@ keep authenticating as the App.
    window, or for a quick longitudinal view:
 
    ```bash
-   jq -s 'group_by(.loop) | map({loop: .[0].loop, runs: length})' .claude/loop-ledgers/*.jsonl
+   jq -s 'group_by(.loop) | map({loop: .[0].loop, runs: length})' loop-ledgers/*.jsonl
    ```
 
 5. **Mine the friction fields.** `missing_context` and `rule_friction` are the
@@ -174,7 +179,7 @@ keep authenticating as the App.
    ```bash
    jq -r 'select((.rule_friction | length) > 0)
           | "\(.ts) \(.loop) \(.run_url)\n  - " + (.rule_friction | join("\n  - "))' \
-      .claude/loop-ledgers/*.jsonl
+      loop-ledgers/*.jsonl
    ```
 
 ---

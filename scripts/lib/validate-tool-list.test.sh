@@ -61,10 +61,12 @@ done <<< "${DENY_BLOCK}"
 for must in 'Bash(scripts/lib/*)' 'Bash(gh run rerun:*)' 'Bash(gh run list:*)' \
   'Bash(gh run view:*)' 'Bash(gh run download:*)' 'Bash(rm:*)' 'Bash(date:*)' \
   'Bash(echo:*)' 'Bash(test:*)' 'Bash(touch:*)' 'Bash(diff:*)' \
-  'Bash(gh pr create:*)' 'Bash(gh pr view:*)' 'Bash(gh pr list:*)'; do
+  'Bash(gh pr create:*)' 'Bash(gh pr view:*)' 'Bash(gh pr list:*)' \
+  'Bash(gh pr diff:*)' 'Bash(gh pr checks:*)' 'Bash(gh pr status:*)' 'Bash(gh pr comment:*)' \
+  'Bash(gh pr edit:*)'; do
   if grep -qxF "$must" <<< "${ALLOW_BLOCK}"; then ok; else bad "baseline allow is missing $must"; fi
 done
-for must in 'Bash(gh pr merge:*)' 'Bash(npx:*)' 'Bash(pnpm dlx:*)' 'Bash(bash:*)' \
+for must in 'Bash(gh pr merge:*)' 'Bash(gh pr review:*)' 'Bash(npx:*)' 'Bash(pnpm dlx:*)' 'Bash(bash:*)' \
   'Bash(sh:*)' 'Bash(python:*)' 'Bash(python3:*)' 'Bash(ssh:*)' 'Bash(nc:*)' \
   'Bash(openssl:*)' 'Bash(curl:*)' 'Bash(wget:*)' 'Bash(git config:*)' \
   'Bash(git remote:*)' 'Bash(git -c:*)' 'Bash(git push --force:*)' \
@@ -90,9 +92,12 @@ done
 for badrule in 'Edit(///x)' 'Edit()' 'Edit(a b)' 'Edit(/x/**;y)'; do
   if tool_entry_is_valid "$badrule"; then bad "path rule should be invalid: $badrule"; else ok; fi
 done
-# Dropped per probe P5 (arbitrary code execution, no loop needs them).
+# Dropped per probe P5 (arbitrary code execution, no loop needs them). The
+# bare `gh pr` group is out too: `gh pr -R <repo> merge` starts with `gh pr`,
+# so a bare-group allow admits it and the `gh pr merge` deny misses it.
 for mustnot in 'Bash(pnpm run:*)' 'Bash(pnpm exec:*)' 'Bash(npm run:*)' 'Bash(npm exec:*)' \
-  'Bash(./node_modules/.bin/*)' 'Bash' 'Bash(gh api:*)' 'Bash(gh pr:*)' 'Bash(gh:*)'; do
+  'Bash(./node_modules/.bin/*)' 'Bash' 'Bash(gh api:*)' \
+  'Bash(gh pr:*)' 'Bash(gh:*)' 'Bash(gh pr merge:*)' 'Bash(gh pr review:*)'; do
   if grep -qxF "$mustnot" <<< "${ALLOW_BLOCK}"; then bad "baseline allow must not contain $mustnot"; else ok; fi
 done
 
@@ -115,7 +120,7 @@ run_validator() {
     bash "${HERE}/validate-tool-list.sh" 2> /dev/null
 }
 for extra in 'Bash(sh -c:*)' 'Bash(curl:*)' 'Bash(curl https://example.com:*)' 'Bash(gh api:*)' \
-  'Bash(gh:*)' 'Bash(gh pr merge 1:*)' 'Bash(git push:*)' 'Bash(bash -c:*)' 'Bash(python3 -c:*)' \
+  'Bash(gh:*)' 'Bash(gh pr:*)' 'Bash(gh pr merge 1:*)' 'Bash(gh pr review:*)' 'Bash(git push:*)' 'Bash(bash -c:*)' 'Bash(python3 -c:*)' \
   'Bash(npx prettier:*)' 'Bash(pnpm exec:*)' 'Bash(pnpm run build:*)' 'Bash(./node_modules/.bin/tsx:*)' \
   'WebFetch' 'Edit' 'Edit(.github/workflows/x.yml)' 'Write(scripts/lib/evil.sh)' \
   'Edit(.claude/settings.local.json)' 'Bash(git -c:*)' 'Bash(env:*)' \
@@ -127,6 +132,40 @@ for extra in 'Bash(sh -c:*)' 'Bash(curl:*)' 'Bash(curl https://example.com:*)' '
   else
     ok
   fi
+done
+
+# 4b. End-to-end: a `gh` extra with a flag before the subcommand is rejected.
+# `gh pr -R <repo> merge 5` starts with `gh pr -R`, not `gh pr merge`, so none
+# of these overlaps a deny entry and only the flag-first rule stops them.
+DENY_ENTRIES=()
+while IFS= read -r e; do
+  [ -n "$e" ] && DENY_ENTRIES+=("$e")
+done <<< "${DENY_BLOCK}"
+# Guard against a vacuous "no overlap" below: the list is populated, and the
+# overlap test does fire on an entry that overlaps it.
+if [ "${#DENY_ENTRIES[@]}" -gt 0 ] && tool_entry_conflicts 'Bash(gh pr merge 1:*)' "${DENY_ENTRIES[@]}"; then
+  ok
+else
+  bad "the deny list did not load, or the overlap test no longer sees Bash(gh pr merge 1:*)"
+fi
+for extra in 'Bash(gh pr -R:*)' 'Bash(gh pr --repo octo-org/octo-repo:*)' 'Bash(gh pr -R octo-org/octo-repo merge:*)' \
+  'Bash(gh -R:*)' 'Bash(gh --repo octo-org/octo-repo:*)' 'Bash(gh issue -R:*)' 'Bash(gh run --repo:*)'; do
+  if tool_entry_conflicts "$extra" "${DENY_ENTRIES[@]}"; then
+    bad "'$extra' overlaps a deny entry, so this case no longer exercises the flag-first rule"
+  else
+    ok
+  fi
+  if OUT="$(run_validator "$extra")"; then
+    bad "validator accepted flag-before-subcommand extra '$extra'"
+  elif [ -n "$OUT" ]; then
+    bad "validator printed output for rejected extra '$extra'"
+  else
+    ok
+  fi
+done
+# A flag AFTER the subcommand is an ordinary extra.
+for extra in 'Bash(gh release view --repo octo-org/octo-repo:*)' 'Bash(gh label list --repo:*)'; do
+  if run_validator "$extra" > /dev/null; then ok; else bad "validator rejected '$extra' (flag after the subcommand)"; fi
 done
 
 # 5. End-to-end: well-formed, non-conflicting extras are appended.

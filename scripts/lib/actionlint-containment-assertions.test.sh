@@ -100,6 +100,74 @@ F="$(wf allow-comment block 'claude -p "$P"')"
 printf '      # --allowedTools is documented here but not passed\n' >>"${F}"
 expect 1 "--allowedTools only in a comment" "${F}"
 
+# ---- (4) permission-mode and other skip-permissions flags -----------------
+PERM_MODE="--permission""-mode"
+ALLOW_SKIP="--allow-dangerously-skip-""permissions"
+expect 1 "permission-mode flag on the agent line" \
+  "$(wf permmode block "${GOOD_AGENT} ${PERM_MODE} acceptEdits")"
+F="$(wf permmode-comment block "${GOOD_AGENT}")"
+printf '          # never pass %s here\n' "${PERM_MODE}" >>"${F}"
+expect 0 "permission-mode flag only in a comment" "${F}"
+expect 1 "allow-...-skip-permissions flag on the agent line" \
+  "$(wf allowskip block "${GOOD_AGENT} ${ALLOW_SKIP}")"
+# The bypass mode set through a settings JSON, with no flag the two greps
+# above would see.
+BYPASS_MODE="bypass""Permissions"
+expect 1 "bypass mode in an inline --settings JSON" \
+  "$(wf settings-json block "${GOOD_AGENT} --settings '{\"permissions\":{\"defaultMode\":\"${BYPASS_MODE}\"}}'")"
+F="$(wf settings-overlay block "${GOOD_AGENT}")"
+printf '          echo %s > "${GUARD_SETTINGS}"\n' "'{\"permissions\":{\"defaultMode\":\"${BYPASS_MODE}\"}}'" >>"${F}"
+expect 1 "bypass mode in a settings overlay written by a later line" "${F}"
+F="$(wf bypass-mode-comment block "${GOOD_AGENT}")"
+printf '          # never set defaultMode to %s\n' "${BYPASS_MODE}" >>"${F}"
+expect 0 "bypass mode named only in a comment" "${F}"
+
+# ---- (5) a harden-runner step must not be disabled ------------------------
+# hr <name> <step-lines...>: a workflow whose first step is the given lines,
+# followed by a later step and the agent step.
+hr() {
+  local f="${WORK}/$1.yml"
+  shift
+  {
+    echo 'name: Agent loop'
+    echo 'on:'
+    echo '  workflow_call:'
+    echo 'jobs:'
+    echo '  agent-loop:'
+    echo '    runs-on: ubuntu-latest'
+    echo '    steps:'
+    printf '%s\n' "$@"
+    echo '      - name: Run the loop agent'
+    echo '        run: |'
+    echo "          ${GOOD_AGENT}"
+  } >"${f}"
+  echo "${f}"
+}
+HR_USES='        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2'
+HR_WITH=('        with:' '          egress-policy: block')
+expect 0 "plain harden-runner step (hr fixture baseline)" \
+  "$(hr hr-plain '      - name: Harden runner' "${HR_USES}" "${HR_WITH[@]}")"
+expect 1 "if: \${{ false }} after uses:" \
+  "$(hr hr-if-after '      - name: Harden runner' "${HR_USES}" "        if: \${{ false }}" "${HR_WITH[@]}")"
+expect 1 "if: false between - name: and uses:" \
+  "$(hr hr-if-before '      - name: Harden runner' '        if: false' "${HR_USES}" "${HR_WITH[@]}")"
+expect 1 "- if: false on the dash line, uses: below" \
+  "$(hr hr-if-dash '      - if: false' "${HR_USES}" "${HR_WITH[@]}")"
+expect 1 "quoted \"if\": false" \
+  "$(hr hr-if-quoted '      - name: Harden runner' "${HR_USES}" '        "if" : false' "${HR_WITH[@]}")"
+expect 1 "continue-on-error: true" \
+  "$(hr hr-coe '      - name: Harden runner' "${HR_USES}" '        continue-on-error: true' "${HR_WITH[@]}")"
+expect 1 "flow-form step with if" \
+  "$(hr hr-flow "      - { uses: 'step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2', if: false, with: { egress-policy: block } }")"
+expect 0 "if: only on a later step" \
+  "$(hr hr-if-later '      - name: Harden runner' "${HR_USES}" "${HR_WITH[@]}" \
+    '      - name: Later step' '        if: false' '        run: echo hi')"
+expect 0 "if: only on an earlier step" \
+  "$(hr hr-if-earlier '      - name: Earlier step' '        if: false' '        run: echo hi' \
+    '      - name: Harden runner' "${HR_USES}" "${HR_WITH[@]}")"
+expect 0 "if: only in a comment inside the step" \
+  "$(hr hr-if-comment '      - name: Harden runner' '        # if: false would disable this' "${HR_USES}" "${HR_WITH[@]}")"
+
 # ---- usage / missing file -------------------------------------------------
 set +e
 bash "${CHECK}" "${WORK}/does-not-exist.yml" "${MARKER}" "${TODAY}" >/dev/null 2>&1
@@ -115,6 +183,27 @@ REAL_WF="${REPO_ROOT}/.github/workflows/agent-loop.yml"
 REAL_MARKER="${REPO_ROOT}/.github/unattended-egress-burn-in-until"
 if [ -f "${REAL_WF}" ]; then
   if OUT="$(bash "${CHECK}" "${REAL_WF}" "${REAL_MARKER}" 2>&1)"; then ok; else bad "real agent-loop.yml: ${OUT}"; fi
+
+  # Two broken copies of the real file. Each must differ from the original
+  # (so the case cannot pass vacuously) and must fail.
+  # (a) `if: ${{ false }}` inserted into the harden-runner step, after `uses:`.
+  awk '{ print } /^[ ]*uses:[ ]*step-security\/harden-runner@/ { match($0, /^[ ]*/); print substr($0, 1, RLENGTH) "if: ${{ false }}" }' \
+    "${REAL_WF}" >"${WORK}/real-hr-if.yml"
+  # (b) a permission-mode flag added to the `claude -p` invocation.
+  sed "s/\\(claude -p \"\${PROMPT}\"\\)/\\1 ${PERM_MODE} bypassPermissions/" \
+    "${REAL_WF}" >"${WORK}/real-permmode.yml"
+  for COPY in real-hr-if real-permmode; do
+    if cmp -s "${REAL_WF}" "${WORK}/${COPY}.yml"; then
+      bad "${COPY}: the broken copy is identical to the real file (the edit did not apply)"
+      continue
+    fi
+    ok
+    set +e
+    OUT="$(bash "${CHECK}" "${WORK}/${COPY}.yml" "${REAL_MARKER}" 2>&1)"
+    RC=$?
+    set -e
+    if [ "${RC}" -eq 1 ]; then ok; else bad "${COPY}: want rc=1, got rc=${RC}: ${OUT}"; fi
+  done
 fi
 
 echo "actionlint-containment-assertions: ${PASS} passed, ${FAIL} failed"

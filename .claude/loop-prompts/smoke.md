@@ -6,7 +6,7 @@ You are running **unattended** in GitHub Actions. No human is watching this run.
 
 This loop exists to prove the setup works end to end. It changes nothing of
 substance: it opens one pull request that adds one line to
-`.claude/loop-ledgers/smoke.jsonl`.
+`loop-ledgers/smoke.jsonl`.
 
 ## What to do
 
@@ -14,12 +14,12 @@ Run each command as its own Bash call. Command substitution (`$(…)`) and
 leading `VAR=value` assignments are rejected, so run a command, read its
 output, and paste the literal value into the next one.
 
-1. Read `.claude/rules/agent-autonomy.md` and `.claude/loop-ledgers/README.md`.
+1. Read `.claude/rules/agent-autonomy.md` and `loop-ledgers/README.md`.
 2. Run `date -u +%Y%m%d-%H%M%S` and keep the value as `<stamp>`. Run
    `date -u +%Y-%m-%dT%H:%M:%SZ` and keep the value as `<ts>`. Run
    `echo "$RUN_URL"` and keep the value as `<run-url>`.
 3. Run `git switch -c unattended/smoke-<stamp>`.
-4. Add ONE line to `.claude/loop-ledgers/smoke.jsonl` (create the file with
+4. Add ONE line to `loop-ledgers/smoke.jsonl` (create the file with
    the Write tool if it does not exist, otherwise append with the Edit tool,
    leaving every existing line untouched):
 
@@ -27,7 +27,7 @@ output, and paste the literal value into the next one.
 
    `prs` stays empty in this line: the pull request does not exist yet.
 
-5. Run `git add .claude/loop-ledgers/smoke.jsonl`, then
+5. Run `git add loop-ledgers/smoke.jsonl`, then
    `git commit -m "chore(smoke): record smoke loop run <stamp>"`, then
    `git push -u origin unattended/smoke-<stamp>`.
 6. Open the pull request:
@@ -52,7 +52,7 @@ re-check the cap yourself.
 - **Never merge anything.**
 - **Write the ledger before you exit** — always, on every path including
   "gave up". Append one JSON object, using the schema in
-  `.claude/loop-ledgers/README.md`, through `scripts/lib/loop-ledger-append.sh`,
+  `loop-ledgers/README.md`, through `scripts/lib/loop-ledger-append.sh`,
   in exactly two steps:
   1. Use the **Write tool** to create `.loop-ledger-entry.json` (in the
      repository root, your working directory) containing the JSON object, e.g.

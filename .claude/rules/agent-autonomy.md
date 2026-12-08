@@ -115,6 +115,12 @@ privileged session — is invisible in any single diff. If you add one:
 - The reviewer asks "does this diff weaken a constraint on agents?" and
   rejects it absent a separate justification.
 
+At the CLI version this repository pins, a headless agent cannot write under
+`.claude/` at all (`docs/cli-permission-probes.md`), so such a loop can only
+propose its edit as text, in the pull request body or in a file elsewhere,
+for a person to apply. Treat that as the safer default, not as an obstacle to
+remove.
+
 ## Backpressure — batch the reviewer, don't firehose
 
 Before doing any work, a loop checks the count of open `unattended`-labelled

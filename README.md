@@ -64,6 +64,10 @@ Around it:
   requests, comments and uploaded transcripts are readable by anyone, and the
   agent can put anything it can read into them, including the keys in its
   own environment. `docs/setup.md` has a section on public repositories.
+- It does not block egress on a private repository unless you have a
+  StepSecurity trial or subscription. The egress tool is free for public
+  repositories only; without a plan it runs, reports success and enforces
+  nothing. The run summary says so. Nothing else does.
 - Several controls only hold once you configure your repository's rulesets,
   and one of them, the push ruleset, is not available on public repositories
   or on every plan. `docs/setup.md` says which controls, and what is left
@@ -96,7 +100,7 @@ scripts/agent-precheck.sh                    PreToolUse hook: blocks destructive
 scripts/lib/                                 helper scripts and their tests
 .claude/rules/agent-autonomy.md              the policy
 .claude/loop-prompts/                        one prompt per loop
-.claude/loop-ledgers/                        ledger schema, and in-repo history
+loop-ledgers/                                ledger schema, and in-repo history
 docs/                                        setup, design notes, probes
 ```
 

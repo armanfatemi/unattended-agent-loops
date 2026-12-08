@@ -57,6 +57,17 @@ leave its marker. The first set ran on a local macOS machine.
 | P7i `scripts/lib/x.sh <<'EOF'` with a JSON body (`{"…`), allow `Bash(scripts/lib/*)`                       | **denied** by the CLI's own safety check        |
 | P7j Write tool creates a workspace JSON file, then `scripts/lib/x.sh <file>`                               | both allowed; the script ran                    |
 
+### Observed in scheduled runs
+
+Not from the probe harness. These were seen in real loop runs at the pinned
+version, and are recorded here because prompts and layout depend on them.
+
+| Observation                                                                                        | Result                                                                                                               |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Write or Edit tool on a path under `.claude/` (a ledger file, a skill, a rule), `Edit(**)` allowed | **refused**: "Claude requested permissions to write to … but you haven't granted it yet". The run continues.         |
+| Write tool on a file in the repository root in the same session                                    | allowed                                                                                                              |
+| A `Write(<path>)` entry in `--disallowedTools`                                                     | ignored with a notice: only `Edit(<path>)` rules are matched by file checks, and they cover every file-editing tool. |
+
 ## What the design takes from them
 
 - **Unlisted and denied tools fail without hanging** (P1, P1b), **deny beats
@@ -83,6 +94,12 @@ leave its marker. The first set ran on a local macOS machine.
   redirects and grants no rule over the runner's temp directory: such a rule
   could never match a `$VAR` target anyway, and it would cover the files the
   runner uses to pass environment and PATH to later, secret-holding steps.
+- **The agent cannot write under `.claude/`**, even with `Edit(**)` allowed.
+  Anything a loop must write lives elsewhere: the in-repo ledgers are in
+  `loop-ledgers/`, and the scratch files are in the repository root. A loop
+  whose job is to edit rules or skills cannot do so directly at this version.
+  Whether an explicit `Edit(.claude/<dir>/**)` allow entry changes that has
+  not been probed.
 - **JSON cannot be passed on the command line or in a heredoc** (P7i): the CLI
   rejects a brace followed by a quote. The working flow (P7j) is to create a
   fixed-name workspace file with the Write tool and pass that name as a

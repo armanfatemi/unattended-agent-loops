@@ -26,11 +26,14 @@ Copy `.github/workflows/loop-smoke.yml` to `loop-<name>.yml`. Keep the
 
 - `loop_name` and `prompt_path`;
 - the job's `permissions:` to the read scopes this loop needs, and no write
-  scope. Writes go through the App token;
+  scope. Writes go through the App token. Keep the block: CI rejects a caller
+  with no `permissions` key, because its token would take the repository's
+  default grant;
 - `extra_allowed_tools`, if the loop runs your build or tests, for example
   `Bash(npm ci:*),Bash(npm test:*)`. Each entry is validated: it must fit the
-  grammar in `scripts/lib/validate-tool-list.sh` and may not overlap a deny
-  entry. Anything that runs your code can run any code, so the egress block,
+  grammar in `scripts/lib/validate-tool-list.sh`, may not overlap a deny
+  entry, and a `gh` entry may not put a flag before the subcommand
+  (`Bash(gh release view --repo …:*)`, not `Bash(gh release -R:*)`). Anything that runs your code can run any code, so the egress block,
   not this list, is what limits the damage;
 - the trigger. Start with `workflow_dispatch` only.
 
@@ -64,18 +67,20 @@ These come from how the CLI applies its permission rules
 (`cli-permission-probes.md`). A prompt that ignores them produces a run full
 of denied calls.
 
-| Does not work                                           | Write this instead                                                                    |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `X=$(command)` or any `$(…)`                            | Run the command, read the output, paste the literal value into the next command.      |
-| `VAR=value command`                                     | A wrapper under `scripts/lib/`, for example `gh-actions-read.sh`.                     |
-| `command >> "$SOME_VAR"`                                | The Write tool for a workspace file; the ledger and digest scripts for anything else. |
-| JSON on the command line or in a heredoc                | Write the JSON to a file with the Write tool and pass the file name.                  |
-| `gh api …`                                              | `scripts/lib/gh-api-read.sh <endpoint> [--jq <expr>] [--paginate]`, GET only.         |
-| `gh pr merge`, `gh pr review`, `gh pr -R <repo> …`      | Nothing. The allowed `gh pr` subcommands are listed in `agent-loop.yml`.              |
-| `gh run …` when the caller grants Actions read          | `scripts/lib/gh-actions-read.sh <list\|view\|download\|rerun> …`.                     |
-| `curl`, `wget`, WebFetch, WebSearch                     | Nothing. A loop that needs the web needs a different design.                          |
-| A polling loop that waits for CI                        | Open the PR and stop. CI results are for the reviewer, or for the next run.           |
-| Editing `scripts/**`, `.github/**`, `.claude/settings*` | Nothing. Record the need in the ledger's `rule_friction`.                             |
+| Does not work                                           | Write this instead                                                                     |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `X=$(command)` or any `$(…)`                            | Run the command, read the output, paste the literal value into the next command.       |
+| `VAR=value command`                                     | A wrapper under `scripts/lib/`, for example `gh-actions-read.sh`.                      |
+| `command >> "$SOME_VAR"`                                | The Write tool for a workspace file; the ledger and digest scripts for anything else.  |
+| JSON on the command line or in a heredoc                | Write the JSON to a file with the Write tool and pass the file name.                   |
+| `gh api …`                                              | `scripts/lib/gh-api-read.sh <endpoint> [--jq <expr>] [--paginate]`, GET only.          |
+| `gh pr merge`, `gh pr review`                           | Nothing. A person merges and reviews.                                                  |
+| `gh pr -R <repo> view 5` (a flag before the subcommand) | `gh pr view 5 --repo <repo>`. The allowed subcommands are listed in `agent-loop.yml`.  |
+| `gh run …` when the caller grants Actions read          | `scripts/lib/gh-actions-read.sh <list\|view\|download\|rerun> …`.                      |
+| `curl`, `wget`, WebFetch, WebSearch                     | Nothing. A loop that needs the web needs a different design.                           |
+| A polling loop that waits for CI                        | Open the PR and stop. CI results are for the reviewer, or for the next run.            |
+| Editing `scripts/**`, `.github/**`, `.claude/settings*` | Nothing. Record the need in the ledger's `rule_friction`.                              |
+| Writing any file under `.claude/`                       | A path outside `.claude/`. The CLI refuses the write; ledgers live in `loop-ledgers/`. |
 
 ## A loop that needs a third-party credential
 

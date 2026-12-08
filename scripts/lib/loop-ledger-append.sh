@@ -35,7 +35,7 @@
 # through a path that could be swapped for a symlink mid-run. Two concurrent
 # appends are each all-or-nothing (the later rename wins; neither leaves a
 # partial line). The schema itself is the loop's job
-# (.claude/loop-ledgers/README.md); the shared workflow re-validates the whole
+# (loop-ledgers/README.md); the shared workflow re-validates the whole
 # file as JSONL after the agent exits. `.loop-ledger-entry.json` is gitignored.
 
 set -euo pipefail

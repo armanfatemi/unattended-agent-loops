@@ -19,6 +19,7 @@
 # Usage (as a library): `. scripts/lib/validate-tool-list.sh` exposes
 #   tool_entry_is_valid <entry>             -> 0 when the entry matches the grammar
 #   tool_entry_conflicts <extra> <deny...>  -> 0 when <extra> overlaps a deny entry
+#   tool_entry_gh_flag_first <entry>        -> 0 when a `gh` rule has a flag before the subcommand
 #
 # ---------------------------------------------------------------------------
 # Grammar (every entry, baseline AND extra, must match one of these; POSIX ERE)
@@ -64,10 +65,21 @@
 # loud red run instead of a silently dead rule. The baseline is exempt because
 # it intentionally pairs a broad allow with narrower denies
 # (Bash(git push origin:*) + Bash(git push origin --force:*), Edit + Edit(scripts/**)).
+#
+# An extra may also never put a flag directly after `gh` or after `gh <group>`:
+#   Bash(gh pr -R:*)   Bash(gh pr --repo owner/name:*)   Bash(gh -R:*)
+# `gh` takes its inherited flags (`-R/--repo`) before the subcommand, so
+# `gh pr -R <repo> merge 5` starts with `gh pr -R` and not with `gh pr merge`.
+# An allow for that prefix admits the merge, the deny for `gh pr merge` never
+# matches it, and the overlap rule above does not see it either (the two
+# prefixes do not overlap). A flag after the subcommand is fine:
+# Bash(gh release view --repo owner/name:*).
 
 _TOOL_RE_BARE='^[A-Z][A-Za-z]+$'
 _TOOL_RE_BASH='^Bash\([A-Za-z0-9_.][A-Za-z0-9_./-]*( [A-Za-z0-9_./:-]+)*(:\*|/\*)?\)$'
 _TOOL_RE_PATH='^(Read|Edit|Write)\((//)?[A-Za-z0-9_.*][A-Za-z0-9_./*-]*\)$'
+# A flag as the word right after `gh`, or right after `gh <group>`.
+_TOOL_RE_GH_FLAG_FIRST='^Bash\(gh( [^ -][^ ]*)? -'
 
 tool_entry_is_valid() {
   local e="$1"
@@ -76,6 +88,11 @@ tool_entry_is_valid() {
   [[ "$e" =~ $_TOOL_RE_BASH ]] && return 0
   [[ "$e" =~ $_TOOL_RE_PATH ]] && return 0
   return 1
+}
+
+# 0 when a `gh` rule puts a flag before the subcommand (see "Extras rule").
+tool_entry_gh_flag_first() {
+  [[ "$1" =~ $_TOOL_RE_GH_FLAG_FIRST ]]
 }
 
 # Split "Tool(inner)" -> prints "Tool" and "inner" on two lines; bare -> "Tool" and "".
@@ -185,6 +202,9 @@ validate_tool_lists() {
         failed=1
       elif tool_entry_conflicts "$e" "${deny[@]}"; then
         echo "::error::extra_allowed_tools entry '$e' overlaps the deny list — extras may never re-allow a denied tool." >&2
+        failed=1
+      elif tool_entry_gh_flag_first "$e"; then
+        echo "::error::extra_allowed_tools entry '$e' puts a flag before the gh subcommand — that prefix admits any subcommand after the flag, including denied ones. Name the subcommand first, e.g. Bash(gh release view --repo owner/name:*)." >&2
         failed=1
       fi
     done

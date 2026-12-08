@@ -36,7 +36,9 @@ and skills from the checkout that a person's session does.
   none; each caller job declares the read scopes its loop needs. The loop's
   writes go through the App token. The job's default token is in the agent's
   environment too, because `gh run` reads need it, so a write scope granted
-  to a caller is a write scope held by the agent. `ci.yml` rejects one.
+  to a caller is a write scope held by the agent. `ci.yml` rejects one, and
+  rejects a caller with no `permissions` key, whose token would take the
+  repository's default grant.
 - **One global concurrency group**, `cancel-in-progress: false`. One agent
   runs at a time and a running loop is never killed mid-PR. Caveat: GitHub
   keeps one pending run per group and cancels older pending ones, and a
@@ -53,15 +55,19 @@ unattended runs.
 
 One JSON line per run: outcome, PRs, and four free-text lists
 (`missing_context`, `retries`, `rule_friction`, `surprises`). Uploaded as an
-artifact on every run and committed in-repo on runs that open a PR. The
+artifact on every run and committed in-repo, under `loop-ledgers/`, on runs
+that open a PR. That directory is deliberately outside `.claude/`, where the
+agent cannot write. The
 workflow writes the entries the agent cannot: a backpressure skip, a crash,
 and a synthesized `noop` when a green run forgot. Schema:
-`.claude/loop-ledgers/README.md`.
+`loop-ledgers/README.md`.
 
 ### L6. A reporting loop reads everything and proposes little
 
 A weekly loop can read the week's ledgers and review comments, post a digest,
-and open at most one small PR against rules and skills. Its digest must be
+and propose at most one small change to rules and skills. At the pinned CLI
+version it cannot write under `.claude/` itself, so the proposal is text for
+a person to apply. Its digest must be
 able to run when the PR queue is full (`run_on_backpressure`), because a full
 queue is what it most needs to report. The runtime supports this loop; a
 generic version of the loop itself is not in this repository yet.
@@ -79,7 +85,9 @@ from deploy credentials. It does not keep out a `schedule` workflow, which
 runs on the default branch. So four invariants are checked mechanically for
 `agent-loop.yml`, every workflow named `loop-*.yml` and every workflow that
 calls the runtime: no `environment:` key, no `secrets: inherit`, no mention of
-a production credential name, no write scope on the default token. The check
+a production credential name, no write scope on the default token. A caller
+must also declare a `permissions` key at all, because without one the token
+takes the repository's default grant, which may be read-write. The check
 runs on pull requests (`ci.yml`), where it can block the diff that introduces
 a violation. A check inside the loop would run after the secrets were already
 injected. C5 says what these checks miss.
@@ -93,8 +101,9 @@ mode a call outside the allowlist is denied rather than prompted, deny beats
 allow, and compound commands are judged per segment
 (`cli-permission-probes.md`). The baseline is git, a narrow slice of `gh`,
 read-only inspection and the loop's own scripts. A caller adds its toolchain
-through `extra_allowed_tools`; every entry is validated against a grammar and
-may not overlap a deny entry.
+through `extra_allowed_tools`; every entry is validated against a grammar,
+may not overlap a deny entry, and, for `gh`, may not put a flag before the
+subcommand (the first item below says why).
 
 Four things follow from how the CLI matches rules:
 
@@ -102,7 +111,12 @@ Four things follow from how the CLI matches rules:
   before its subcommand, so `gh pr -R <repo> merge 5` starts with `gh pr` and
   not with `gh pr merge`. A broad allow for `gh pr` admits it, and the deny
   for `gh pr merge` misses it. The baseline therefore names the `gh pr`
-  subcommands it allows, as it does for `git` and `gh run`.
+  subcommands it allows (`create`, `view`, `list`, `diff`, `checks`,
+  `status`, `comment`, `edit`), as it does for `git` and `gh run`, and a
+  prompt puts `--repo` after the subcommand. `merge` and `review` are never
+  allowed. For the same reason the validator rejects an extra such as
+  `Bash(gh pr -R:*)`: it overlaps no deny entry, and would admit every
+  subcommand after the flag.
 - **`gh api` is not allowed, not even per endpoint.** Deny rules for `-X`,
   `--method`, `-f` and `--input` only match directly after `api`, so a write
   flag placed after an allowed endpoint gets through. REST reads go through
@@ -136,6 +150,12 @@ The first step of the job is `step-security/harden-runner` with
 attacker's host fails even if a tool slips past the allowlist. Start in
 `audit` to learn which hosts your toolchain needs: an unknown host in `block`
 mode fails every run.
+
+The block is only as real as the tool behind it. harden-runner is free for
+public repositories; in a private repository without a StepSecurity trial or
+subscription the step succeeds and blocks nothing, and the job stays green
+with a notice in its summary. The checks in C5 read the workflow file, so
+they cannot see this. Read the run summary.
 
 Residual: GitHub itself stays reachable, so an injected agent holding the App
 token can still write to GitHub within that token's two permissions. C4 bounds
@@ -201,21 +221,29 @@ workflows or Dockerfiles. Leave those to a person.
 ### C5. Tripwires on the invariants above
 
 `ci.yml` fails if `agent-loop.yml` stops passing `--allowedTools`, gains a
-permission-bypass or permission-mode flag on a non-comment line, or loses its
-harden-runner step in `block` mode. `audit` is accepted only while a committed
-marker file holds a date that has not passed, so a burn-in cannot be left on
-by accident.
+permission-bypass, other `skip-permissions` or permission-mode flag on a
+non-comment line, names the bypass permission mode on one (a settings JSON can
+set it with no flag), loses its harden-runner step in `block` mode, or gives
+that step an `if:` or `continue-on-error:` key (anywhere in the step, quoted or
+not, including on its `- ` line). `audit` is accepted only while a committed marker
+file holds a date that has not passed, so a burn-in cannot be left on by
+accident.
 
 These checks, and the ones in L8, match text line by line. They do not parse
 YAML and they do not evaluate expressions. They are there to catch a mistake
 or a careless edit on the pull request that makes it. Known misses:
 
-- a harden-runner step that is present but disabled with `if:` or
-  `continue-on-error:`;
 - a secret name built by an expression, such as
   `secrets[format('PROD_{0}', 'TOKEN')]`;
 - a caller that is not named `loop-*.yml` and whose `uses:` value sits on a
   different line from its key, or that calls a renamed copy of the runtime;
+- a value on a different line from its key: `secrets:` with `inherit` on the
+  next line, or a scope with `write` on the next line;
+- a `permissions` key that exists in the file but not on the calling job;
+- a harden-runner step that is present and enabled but is not the first step
+  of the agent job;
+- a permission mode set in a settings file outside the workflow, or a flag
+  split across shell quotes;
 - anything in a pull request that also edits `ci.yml`, since a pull request
   runs its own copy of that file.
 
