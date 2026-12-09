@@ -85,7 +85,9 @@ jobs:
       # The agent also holds the job's default token (it needs it for
       # `gh run` reads), so a write scope granted to a loop caller is a write
       # scope granted to the agent. Loop callers are therefore read-only, and
-      # every write goes through the App token.
+      # every write goes through the App token. A caller must also declare a
+      # `permissions` key at all, because without one the token takes the
+      # repository's default grant.
       #
       # Checked files: agent-loop.yml, every workflow named `loop-*.yml`, and
       # ANY other workflow with a `uses:` line that names agent-loop.yml. The
@@ -109,10 +111,13 @@ jobs:
           done
           # A `uses` key naming the runtime on a non-comment line, in block or
           # `{ ... }` form. Prose that merely mentions the file is not swept in.
+          # The comment filter reads its whole input (`> /dev/null`, not
+          # `grep -q`): under `pipefail` an early exit can SIGPIPE the first
+          # grep, fail the pipeline, and silently skip a caller.
           Q="[\"']?"
           for WORKFLOW in .github/workflows/*.yml .github/workflows/*.yaml; do
             [ -f "${WORKFLOW}" ] || continue
-            if grep -E "${Q}uses${Q}[[:space:]]*:.*agent-loop\.ya?ml" "${WORKFLOW}" | grep -qvE '^[[:space:]]*#'; then
+            if grep -E "${Q}uses${Q}[[:space:]]*:.*agent-loop\.ya?ml" "${WORKFLOW}" | grep -vE '^[[:space:]]*#' > /dev/null; then
               CANDIDATES+=("${WORKFLOW}")
             fi
           done
@@ -172,7 +177,16 @@ jobs:
             fi
 
             # 4. No write scope on the default token: `<scope>: write`,
-            #    `write-all`, block or `{ ... }` form.
+            #    `write-all`, block or `{ ... }` form. And, on every file but
+            #    the runtime itself, a `permissions` key at all: without one
+            #    the token takes the repository's default grant, which may be
+            #    read-write. (A reusable workflow's token is bounded by its
+            #    caller's, so the runtime declares none.)
+            if [ "${FILE}" != ".github/workflows/agent-loop.yml" ] \
+              && ! grep -nE "(^|[{,])[[:space:]]*${Q}permissions${Q}[[:space:]]*:" "${FILE}" | grep -vE "${COMMENT_RE}" > /dev/null; then
+              echo "::error file=${FILE}::Declares no \`permissions\` key. Without one the default token takes the repository's default grant, which may be read-write, and that token is in the agent's environment. Give the calling job an explicit read-only \`permissions:\` block."
+              VIOLATIONS=$((VIOLATIONS + 1))
+            fi
             if MATCHES="$(grep -nE ":[[:space:]]*${Q}write(-all)?${Q}[[:space:]]*([,}#]|\$)" "${FILE}" | grep -vE "${COMMENT_RE}")"; then
               echo "::error file=${FILE}::Grants a write scope to the default token. That token is in the agent's environment, so the agent would hold the scope (and \`actions: write\` would let it dispatch workflows). Loop callers are read-only; writes go through the App token."
               echo "${MATCHES}" | sed 's/^/      /'
@@ -189,11 +203,15 @@ jobs:
       # ---------------------------------------------------------------------
       # Agent containment (docs/design-notes.md, C5):
       #   (4) the agent step runs under an explicit `--allowedTools` list and
-      #       no non-comment line re-adds the permission-bypass flag;
+      #       no non-comment line carries a `skip-permissions` flag (the
+      #       permission-bypass flag or a variant), a `--permission-mode`
+      #       flag, or the name of the bypass permission mode (a settings
+      #       JSON can set it with no flag);
       #   (5) the agent job starts with a harden-runner step whose
       #       `egress-policy` is `block` — `audit` is accepted only while the
       #       committed marker `.github/unattended-egress-burn-in-until` holds
-      #       today's date or a later one, so a burn-in cannot be left on.
+      #       today's date or a later one, so a burn-in cannot be left on — and
+      #       that step carries no `if` or `continue-on-error` key.
       # ---------------------------------------------------------------------
       - name: Agent containment
         if: ${{ !cancelled() }}
@@ -202,16 +220,6 @@ jobs:
           bash scripts/lib/actionlint-containment-assertions.sh \
             .github/workflows/agent-loop.yml \
             .github/unattended-egress-burn-in-until
-
-          # One more spelling, which that script does not look for. The agent
-          # step sets no permission mode, so any `--permission-mode` or
-          # `skip-permissions` flag on a non-comment line changes how the
-          # tool lists are applied.
-          if MATCHES="$(grep -nE -- '--permission-mode|skip-permissions' .github/workflows/agent-loop.yml | grep -vE '^[0-9]+:[[:space:]]*#')"; then
-            echo "::error file=.github/workflows/agent-loop.yml::A permission-mode or skip-permissions flag is on a non-comment line. The agent must run under the explicit tool lists only (docs/design-notes.md, C1)."
-            echo "${MATCHES}" | sed 's/^/      /'
-            exit 1
-          fi
 
       # ---------------------------------------------------------------------
       # Supply-chain pinning. A tag (`@v6`) is a mutable pointer: whoever

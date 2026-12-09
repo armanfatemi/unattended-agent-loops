@@ -65,7 +65,7 @@ on:
         description: >-
           Loop identity string. Used for the ledger `loop` field, the artifact
           name, and the job name. Must match the in-repo ledger file name
-          (`.claude/loop-ledgers/<loop_name>.jsonl`).
+          (`loop-ledgers/<loop_name>.jsonl`).
         required: true
         type: string
       prompt_path:
@@ -121,8 +121,10 @@ on:
           validated by `scripts/lib/validate-tool-list.sh` in the "Assemble
           tool lists" step: it must match the rule grammar there AND must not
           overlap any baseline deny entry (an extra can never re-allow a
-          denied verb). Any invalid entry fails the run. Empty (the default)
-          means the baseline only.
+          denied verb) AND, for `gh`, must not put a flag before the
+          subcommand (`Bash(gh pr -R:*)` would admit `gh pr -R <repo> merge`).
+          Any invalid entry fails the run. Empty (the default) means the
+          baseline only.
         required: false
         type: string
         default: ""
@@ -442,7 +444,8 @@ jobs:
       #
       #    `scripts/lib/validate-tool-list.sh` checks EVERY entry (baseline and
       #    extra) against its documented grammar and rejects any extra that
-      #    overlaps a deny entry; any failure fails the run here, before the
+      #    overlaps a deny entry or puts a flag before a `gh` subcommand; any
+      #    failure fails the run here, before the
       #    install. Its unit test runs first so a broken validator cannot
       #    silently pass everything.
       #
@@ -450,6 +453,12 @@ jobs:
       #    `sed`/`find` and any build tool you add can still run arbitrary
       #    code (probe P5).
       #    Egress restriction and the path ruleset are the controls.
+      #
+      #    `gh pr` is allowed per subcommand, never as the bare group: `gh pr`
+      #    takes `-R/--repo` before its subcommand, so `gh pr -R <repo> merge`
+      #    matches a bare `gh pr` allow and slips past the `gh pr merge` deny
+      #    (prefix matching). Callers must put `--repo/-R` AFTER the
+      #    subcommand. Never add `merge`, `review` or the bare group here.
       # ---------------------------------------------------------------------
       - name: Assemble tool lists
         if: steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure
@@ -495,9 +504,6 @@ jobs:
             Bash(gh pr status:*)
             Bash(gh pr comment:*)
             Bash(gh pr edit:*)
-            Bash(gh pr close:*)
-            Bash(gh pr reopen:*)
-            Bash(gh pr ready:*)
             Bash(gh issue:*)
             Bash(gh label:*)
             Bash(gh run list:*)
@@ -1202,7 +1208,7 @@ jobs:
           # Appended unconditionally on failure, even if the agent already
           # wrote an entry: the run DID abort, and that fact is what a reader
           # needs. Consumers treat the LAST line for a given run_url as the
-          # terminal state (see .claude/loop-ledgers/README.md).
+          # terminal state (see loop-ledgers/README.md).
           jq -cn \
             --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg loop "${LOOP_NAME}" \
@@ -1343,7 +1349,7 @@ jobs:
       # values (inputs, step outcomes, the pinned CLI version) — never from
       # agent output (design note C3). The ledger used to be `cat`ed in
       # here verbatim; now only its last `outcome`, matched against the closed
-      # list from `.claude/loop-ledgers/README.md`, is shown, and the full
+      # list from `loop-ledgers/README.md`, is shown, and the full
       # ledger lives in the (scrubbed) artifact.
       - name: Run summary
         if: always() && (steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure)

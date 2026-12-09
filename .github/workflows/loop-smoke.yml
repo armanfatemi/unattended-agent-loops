@@ -4,7 +4,7 @@ name: Loop — smoke
 # whole chain once: backpressure check, tool lists, pinned CLI, App token,
 # relocated hook, the agent, tamper check, secret scrub, ledger, artifact —
 # and ends with ONE pull request that adds a line to
-# `.claude/loop-ledgers/smoke.jsonl`.
+# `loop-ledgers/smoke.jsonl`.
 #
 # This file is ONLY a trigger and a credential manifest. Behaviour lives in the
 # prompt at `.claude/loop-prompts/smoke.md`; the runtime lives in
