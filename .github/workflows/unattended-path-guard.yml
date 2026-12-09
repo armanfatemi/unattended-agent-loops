@@ -1,0 +1,111 @@
+name: Unattended Path Guard
+
+# Fails a pull request that is attributed to the unattended-agent App AND
+# changes a protected path: workflows, the guard scripts, agent settings and
+# prompts, infrastructure (docs/design-notes.md, C4).
+#
+# Runs on EVERY pull request and passes straight away for ones the App had no
+# hand in. A job that is skipped on human PRs could not be a required check.
+#
+# A pull request from a FORK passes without the path check. The App is
+# installed on this repository only (docs/setup.md, step 2) and its token can
+# push nowhere else, so a fork's branch cannot have been pushed by the agent.
+# It also could not be checked: GitHub does not hand repository variables to
+# a workflow triggered from a fork, so the bot login would be missing. A
+# person reviews such a PR like any outside contribution. If you ever install
+# the App on a fork as well, delete the "Classify" step: the assumption is
+# then false.
+#
+# Independence limit, stated plainly: `pull_request` runs the PR's own copy of
+# this workflow, so a PR that edits or deletes this file changes or removes
+# the guard. Two things stand in the way. The App has no Workflows permission,
+# so GitHub refuses a push from it that creates or updates a workflow file
+# (whether it refuses a pure deletion is untested here). And a push ruleset on
+# `.github/**`, where your plan offers one, refuses the push whatever it does.
+# Make this job a required check, so that a PR which lost it cannot merge.
+# For the protected paths outside `.github/workflows/`, this job is detective,
+# not preventive, unless the push ruleset exists.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unattended-path-guard:
+    name: Unattended Path Guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # No secrets. `pull-requests: write` is only for the best-effort
+    # `unattended-violation` label.
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Same repository or a fork? Decided by repository id, which does not
+      # change with a rename or with letter case. The ids reach the script
+      # through `env:` and are only compared. Anything other than an exact
+      # match counts as a fork, including a fork that has since been deleted
+      # (an empty id). If this step fails, the job fails; if its output is
+      # missing, the steps below still run.
+      - name: Classify the pull request
+        id: classify
+        env:
+          BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${BASE_REPO_ID}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Unattended Path Guard: the event carries no id for this repository, so the pull request cannot be classified. Failing closed."
+            exit 1
+          fi
+          if [ "${HEAD_REPO_ID}" = "${BASE_REPO_ID}" ]; then
+            echo "fork=false" >> "${GITHUB_OUTPUT}"
+            echo "Pull request from a branch of this repository: the path guard applies."
+          else
+            echo "fork=true" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Pull request from a fork. The unattended App cannot push to a fork, so the path guard does not apply to it."
+          fi
+
+      # The script comes from the PR BASE, so a pull request cannot rewrite the
+      # check it is judged by, nor the DEFAULT_BOT_LOGIN committed inside it.
+      - name: Checkout the guard script from the PR base
+        if: steps.classify.outputs.fork != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: guard-base
+          sparse-checkout: scripts/lib
+          persist-credentials: false
+
+      - name: Checkout the guard script from the PR head (bootstrap fallback)
+        if: steps.classify.outputs.fork != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: guard-head
+          sparse-checkout: scripts/lib
+          persist-credentials: false
+
+      - name: Check App-attributed PRs for protected-path changes
+        if: steps.classify.outputs.fork != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ACTOR: ${{ github.actor }}
+          # Optional. When set, this repository variable takes precedence
+          # over DEFAULT_BOT_LOGIN in the script. The committed default is
+          # the better home for the login: it is reviewed, and it comes from
+          # the PR base. Use the variable where the script must stay as
+          # shipped.
+          BOT_LOGIN: ${{ vars.UNATTENDED_AGENT_BOT_LOGIN }}
+        run: |
+          set -euo pipefail
+          SCRIPT="guard-base/scripts/lib/unattended-path-guard.sh"
+          if [ ! -f "${SCRIPT}" ]; then
+            echo "::notice::The PR base has no guard script yet; using the PR head's copy."
+            SCRIPT="guard-head/scripts/lib/unattended-path-guard.sh"
+          fi
+          bash "${SCRIPT}" check "${REPO}" "${PR_NUMBER}"

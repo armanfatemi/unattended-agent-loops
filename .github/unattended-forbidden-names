@@ -1,0 +1,13 @@
+# Secret names no agent-loop workflow may mention, one per line. Each is
+# matched as a fixed string, ignoring case, anywhere in the file (comments
+# included). Text from a `#` to the end of a line here is a comment.
+#
+# List the credentials that can change production: deploy tokens, cloud
+# identity providers bound to a write role, signing keys. The "Loop
+# guardrails" step in .github/workflows/ci.yml fails when agent-loop.yml, a
+# `loop-*.yml` workflow or any workflow that calls agent-loop.yml contains one
+# of these names.
+#
+# Example:
+#   PROD_DEPLOY_TOKEN
+#   PROD_CLOUD_IDENTITY_PROVIDER

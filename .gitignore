@@ -1,0 +1,8 @@
+# Scratch inputs the loop agent writes with the Write tool for
+# scripts/lib/loop-ledger-append.sh and scripts/lib/write-retro-digest.sh,
+# which delete them on success. Never committed.
+/.loop-ledger-entry.json
+/.retro-digest-input.json
+
+# Local Claude Code settings are per-person and never loaded by a loop run.
+/.claude/settings.local.json
