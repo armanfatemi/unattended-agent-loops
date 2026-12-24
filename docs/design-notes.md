@@ -251,6 +251,46 @@ or a careless edit on the pull request that makes it. Known misses:
 
 A reviewer who reads every change under `.github/` is still required.
 
+### C6. The runtime comes from its own commit, not from the caller's checkout
+
+`agent-loop.yml` can be called from another repository
+(`use-as-a-package.md`). The caller's checkout then has none of the scripts,
+and `github.sha` names the caller's commit. GitHub provides
+`job.workflow_repository` and `job.workflow_sha`, the repository and commit
+the running workflow file was loaded from, so the runtime checks itself out
+at that commit. A copied runtime (`uses: ./...`) takes the same path: there
+the two repositories are the same one.
+
+- **Resolved once, or not at all.** The `preflight` job requires a repository
+  name and a 40-hex SHA. An empty `ref` would make the checkout fall back to a
+  default branch. Staging compares the checkout's HEAD with the SHA again.
+- **Staged first, locked last.** The files are copied from the commit's blobs
+  into `/opt/unattended-agent-guard` before anything else runs, and the
+  checkout is deleted, so it is never in the consumer's `git status` and never
+  a writable source for a later step. The setup action still has sudo after
+  that, so the copy is compared with the manifest, a step output, right before
+  sudo is revoked, and again after the agent.
+- **Five exact rules for the helpers.** The agent runs the staged scripts by
+  absolute path. The tool-list grammar admits an absolute command only for a
+  named `.sh` file in that directory, with no glob, so `..` does not fit.
+  They have mode 0555 because `bash <path>` is denied. Their paths reach the
+  agent in a fixed system-prompt addition. `cat` refuses a file outside the
+  workspace, so that text says to use the Read tool.
+- **Extra hosts are validated in a job of their own.** harden-runner has to be
+  the first step of the agent job, and it reads its list right there. The
+  `preflight` job checks `extra_allowed_endpoints` before that job exists, and
+  the agent job uses only its output. The containment check in C5 rejects any
+  other expression in that step. The cost is one short extra job per run.
+- **The caller's settings cannot loosen the mode.** The agent loads the
+  consumer's committed `.claude/settings.json`. A `defaultMode` there that
+  bypasses permissions made an unlisted command run at the pinned version, in
+  a probe against a stub API. The staged overlay sets the default mode, takes
+  precedence, and the same probe was then refused.
+
+Residual: whoever can push to the commit you pin controls the run, which is
+why the pin is a SHA. The L8 checks reach the caller's workflows only if that
+repository adds the guardrails action (`guardrails-action.md`).
+
 ## Known residuals
 
 - A background process the agent leaves running can still race the artifact

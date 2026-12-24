@@ -14,10 +14,13 @@
 # GITHUB_ENV/GITHUB_PATH command files. JSON cannot travel on the command line
 # or in a heredoc either: the CLI rejects a brace followed by a quote as
 # "expansion obfuscation" (probe P7i). So the agent writes the entry to a
-# fixed-name workspace file with the Write tool, then runs (allowed through
-# the `Bash(scripts/lib/*)` rule):
+# fixed-name workspace file with the Write tool, then runs the copy the
+# workflow staged outside the workspace (allowed by a rule for that one file):
 #
-#   scripts/lib/loop-ledger-append.sh .loop-ledger-entry.json
+#   /opt/unattended-agent-guard/scripts/lib/loop-ledger-append.sh .loop-ledger-entry.json
+#
+# The path in this repository, scripts/lib/loop-ledger-append.sh, is allowed
+# too. Either way it runs from the repository root, where the entry file is.
 #
 # Refuses (non-zero exit, message on stderr, input file left in place) unless:
 #   - the only argument is exactly `.loop-ledger-entry.json` (relative to the
@@ -36,7 +39,8 @@
 # appends are each all-or-nothing (the later rename wins; neither leaves a
 # partial line). The schema itself is the loop's job
 # (loop-ledgers/README.md); the shared workflow re-validates the whole
-# file as JSONL after the agent exits. `.loop-ledger-entry.json` is gitignored.
+# file as JSONL after the agent exits. `.loop-ledger-entry.json` is kept out of
+# commits by scripts/lib/stage-runtime.sh.
 
 set -euo pipefail
 

@@ -142,5 +142,18 @@ code=0
 (cd "${WS}" && env -u RUNNER_TEMP LOOP_LEDGER_FILE="${LEDGER}" bash "${APPEND}" "${IN}") > /dev/null 2>&1 || code=$?
 if [ "${code}" -ne 0 ]; then ok; else bad "unset RUNNER_TEMP accepted"; fi
 
+# --- 8. run as the staged copy: by absolute path, read-only, no interpreter --
+mkdir -p "${WORK}/guard"
+cp "${APPEND}" "${WORK}/guard/loop-ledger-append.sh"
+chmod 0555 "${WORK}/guard/loop-ledger-append.sh"
+STAGED="${RT}/staged.jsonl"
+printf '{"loop":"remote"}' > "${WS}/${IN}"
+if (cd "${WS}" && RUNNER_TEMP="${RT}" LOOP_LEDGER_FILE="${STAGED}" "${WORK}/guard/loop-ledger-append.sh" "${IN}") > /dev/null 2>&1 \
+  && [ "$(cat "${STAGED}")" = '{"loop":"remote"}' ] && [ ! -e "${WS}/${IN}" ]; then
+  ok
+else
+  bad "the staged copy did not append when run directly"
+fi
+
 echo "loop-ledger-append: ${PASS} passed, ${FAIL} failed"
 [ "${FAIL}" -eq 0 ]

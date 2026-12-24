@@ -168,6 +168,23 @@ expect 0 "if: only on an earlier step" \
 expect 0 "if: only in a comment inside the step" \
   "$(hr hr-if-comment '      - name: Harden runner' '        # if: false would disable this' "${HR_USES}" "${HR_WITH[@]}")"
 
+# ---- (5) only the validated endpoint list may be an expression -------------
+ENDPOINTS=('        with:' '          egress-policy: block' '          allowed-endpoints: >' '            api.github.com:443')
+expect 0 "the preflight output in allowed-endpoints" \
+  "$(hr hr-ep-ok '      - name: Harden runner' "${HR_USES}" "${ENDPOINTS[@]}" "            \${{ needs.preflight.outputs.extra_allowed_endpoints }}")"
+expect 1 "the raw input in allowed-endpoints" \
+  "$(hr hr-ep-raw '      - name: Harden runner' "${HR_USES}" "${ENDPOINTS[@]}" "            \${{ inputs.extra_allowed_endpoints }}")"
+expect 1 "the raw input beside the preflight output on one line" \
+  "$(hr hr-ep-both '      - name: Harden runner' "${HR_USES}" "${ENDPOINTS[@]}" \
+    "            \${{ needs.preflight.outputs.extra_allowed_endpoints }} \${{inputs.extra_allowed_endpoints}}")"
+expect 1 "a fallback to the raw input inside the expression" \
+  "$(hr hr-ep-or '      - name: Harden runner' "${HR_USES}" "${ENDPOINTS[@]}" \
+    "            \${{ needs.preflight.outputs.extra_allowed_endpoints || inputs.extra_allowed_endpoints }}")"
+expect 1 "egress-policy from an input" \
+  "$(hr hr-policy-input '      - name: Harden runner' "${HR_USES}" '        with:' "          egress-policy: \${{ inputs.egress_policy }}")"
+expect 0 "an expression only in a later step" \
+  "$(hr hr-ep-later '      - name: Harden runner' "${HR_USES}" "${ENDPOINTS[@]}" '      - name: Later' "        run: echo \${{ inputs.x }}")"
+
 # ---- usage / missing file -------------------------------------------------
 set +e
 bash "${CHECK}" "${WORK}/does-not-exist.yml" "${MARKER}" "${TODAY}" >/dev/null 2>&1
@@ -183,6 +200,17 @@ REAL_WF="${REPO_ROOT}/.github/workflows/agent-loop.yml"
 REAL_MARKER="${REPO_ROOT}/.github/unattended-egress-burn-in-until"
 if [ -f "${REAL_WF}" ]; then
   if OUT="$(bash "${CHECK}" "${REAL_WF}" "${REAL_MARKER}" 2>&1)"; then ok; else bad "real agent-loop.yml: ${OUT}"; fi
+
+  # The runtime default for "Setup environment" is the setup action's own
+  # Node step written out a second time. Same pin, same version.
+  ACTION="${REPO_ROOT}/.github/actions/setup-environment/action.yml"
+  if [ -f "${ACTION}" ]; then
+    NODE_RE='s/^ *uses: \(actions\/setup-node@[0-9a-f]\{40\}\).*/\1/p'
+    WF_PIN="$(sed -n "${NODE_RE}" "${REAL_WF}")"
+    if [ -n "${WF_PIN}" ] && [ "${WF_PIN}" = "$(sed -n "${NODE_RE}" "${ACTION}")" ]; then ok; else bad "the setup-node pin differs between agent-loop.yml and the setup action"; fi
+    WF_NODE="$(sed -n 's/^ *node-version: "\([0-9.]*\)"$/\1/p' "${REAL_WF}")"
+    if [ -n "${WF_NODE}" ] && [ "${WF_NODE}" = "$(sed -n 's/^ *default: "\([0-9.]*\)"$/\1/p' "${ACTION}")" ]; then ok; else bad "the Node version differs between agent-loop.yml and the setup action"; fi
+  fi
 
   # Two broken copies of the real file. Each must differ from the original
   # (so the case cannot pass vacuously) and must fail.

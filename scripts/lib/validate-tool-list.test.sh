@@ -101,6 +101,22 @@ for mustnot in 'Bash(pnpm run:*)' 'Bash(pnpm exec:*)' 'Bash(npm run:*)' 'Bash(np
   if grep -qxF "$mustnot" <<< "${ALLOW_BLOCK}"; then bad "baseline allow must not contain $mustnot"; else ok; fi
 done
 
+# 2b. The staged helper scripts: one exact rule each, at the path the
+# workflow stages them to, and no glob over that directory.
+GUARD_DIR="$(sed -n 's/^  GUARD_DIR: //p' "${WORKFLOW}")"
+if [ -n "${GUARD_DIR}" ]; then ok; else bad "no workflow-level GUARD_DIR in ${WORKFLOW}"; fi
+for h in loop-ledger-append gh-api-read gh-actions-read write-retro-digest unattended-path-guard; do
+  if grep -qxF "Bash(${GUARD_DIR}/scripts/lib/${h}.sh:*)" <<< "${ALLOW_BLOCK}"; then ok; else bad "baseline allow is missing the staged ${h}.sh"; fi
+done
+if [ "$(grep -c '^Bash(/' <<< "${ALLOW_BLOCK}")" = 5 ]; then ok; else bad "baseline allow has an absolute Bash rule other than the five staged helpers"; fi
+for e in 'Bash(/opt/unattended-agent-guard/scripts/lib/*)' 'Bash(/opt/unattended-agent-guard/*)' \
+  'Bash(/opt/unattended-agent-guard/scripts/lib/../../../../bin/bash:*)' 'Bash(/opt/unattended-agent-guard/scripts/lib/x.sh)' \
+  'Bash(/opt/unattended-agent-guard/scripts/lib/sub/x.sh:*)' 'Bash(/opt/unattended-agent-guard/scripts/agent-precheck.sh:*)' \
+  'Bash(/opt/unattended-agent-guard-2/scripts/lib/x.sh:*)' 'Bash(/opt/other/scripts/lib/x.sh:*)' 'Bash(/bin/bash:*)' \
+  'Edit(/opt/unattended-agent-guard/scripts/lib/x.sh:*)'; do
+  if tool_entry_is_valid "$e"; then bad "grammar accepted '$e'"; else ok; fi
+done
+
 # 3. Grammar rejections.
 # shellcheck disable=SC2016 # `$(id)` is a literal test input, not an expansion
 for e in 'Bash' 'Bash(*)' 'Bash(c*rl:*)' 'Bash(git * main)' 'Bash(-rf:*)' 'Bash(/usr/bin/curl:*)' \

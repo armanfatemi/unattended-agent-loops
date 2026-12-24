@@ -29,6 +29,11 @@
 #   Bash rule : ^Bash\([A-Za-z0-9_.][A-Za-z0-9_./-]*( [A-Za-z0-9_./:-]+)*(:\*|/\*)?\)$
 #               e.g. Bash(git status:*), Bash(scripts/lib/*), Bash(gh api -X:*),
 #                    Bash(gh api repos/octo-org/octo-repo/compare/*)
+#   guard rule: ^Bash\(/opt/unattended-agent-guard/scripts/lib/[a-z0-9-]+\.sh:\*\)$
+#               one helper script in the root-owned copy of the runtime (design
+#               note C6). The only absolute command admitted: the file name is
+#               spelled out, with no `/*` form, so neither a `..` nor another
+#               file in that directory fits the rule.
 #   path rule : ^(Read|Edit|Write)\((//)?[A-Za-z0-9_.*][A-Za-z0-9_./*-]*\)$
 #               e.g. Edit(scripts/**), Write(.claude/settings*), Edit(**) (workspace),
 #                    Edit(//home/runner/work/_temp/**) (absolute path: a leading `//`).
@@ -44,7 +49,7 @@
 #   - `*` is only legal as the rule's final `:*` (prefix) or `/*` (directory
 #     glob) — keeps Bash(scripts/lib/*) valid, rejects Bash(*), Bash(c*rl:*)
 #     and Bash(git * main).
-#   - The command word may not start with `-` or `/`.
+#   - The command word may not start with `-` or `/` (the guard rule excepted).
 #   - Later words also admit `/`, `.` and `:` so read-only `gh api <endpoint>`
 #     extras and a script name such as `npm run format:check` can be expressed.
 #   - Bare `Bash` is rejected outright.
@@ -77,6 +82,7 @@
 
 _TOOL_RE_BARE='^[A-Z][A-Za-z]+$'
 _TOOL_RE_BASH='^Bash\([A-Za-z0-9_.][A-Za-z0-9_./-]*( [A-Za-z0-9_./:-]+)*(:\*|/\*)?\)$'
+_TOOL_RE_GUARD='^Bash\(/opt/unattended-agent-guard/scripts/lib/[a-z0-9-]+\.sh:\*\)$'
 _TOOL_RE_PATH='^(Read|Edit|Write)\((//)?[A-Za-z0-9_.*][A-Za-z0-9_./*-]*\)$'
 # A flag as the word right after `gh`, or right after `gh <group>`.
 _TOOL_RE_GH_FLAG_FIRST='^Bash\(gh( [^ -][^ ]*)? -'
@@ -86,6 +92,7 @@ tool_entry_is_valid() {
   [ "$e" = "Bash" ] && return 1
   [[ "$e" =~ $_TOOL_RE_BARE ]] && return 0
   [[ "$e" =~ $_TOOL_RE_BASH ]] && return 0
+  [[ "$e" =~ $_TOOL_RE_GUARD ]] && return 0
   [[ "$e" =~ $_TOOL_RE_PATH ]] && return 0
   return 1
 }
