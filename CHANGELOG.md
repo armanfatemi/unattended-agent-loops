@@ -18,10 +18,10 @@ Nothing has been released yet.
   `workflows-path`, `forbidden-names-path` and `check-pins`
   ([`docs/guardrails-action.md`](docs/guardrails-action.md)).
 - Three starter loops, `dependency-triage`, `test-gaps` and `docs-drift`, with
-  a manual trigger only. None of them has opened a pull
-  request yet ([`docs/loops.md`](docs/loops.md)). `docs-drift` checks at most
-  three documents per run and has a spend cap of 3 US dollars. `docs/test-gaps.md` is the list the
-  `test-gaps` loop works from, and ships empty.
+  a manual trigger only. None of them has opened a pull request yet
+  ([`docs/loops.md`](docs/loops.md)). `docs-drift` checks at most three
+  documents per run and has a spend cap of 3 US dollars. `docs/test-gaps.md`
+  is the list the `test-gaps` loop works from, and ships empty.
 - `scripts/doctor.sh`, which checks a repository's setup with read-only calls,
   and `scripts/new-loop.sh`, which writes the workflow and the prompt of a new
   loop ([`docs/doctor.md`](docs/doctor.md)).
