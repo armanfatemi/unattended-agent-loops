@@ -42,8 +42,22 @@ into the next one.
    - `git log --since=90.days --diff-filter=DR --name-status --format=%h`
      lists files deleted or renamed lately. Search the documents for the old
      names with the Grep tool. This is the cheapest source of real drift.
-   - Then read at most ten documents, README first, and check the paths,
-     commands, flags, option names and defaults they state against the code.
+   - Then pick **at most three documents** and write their names down before
+     you read any. `git log --since=14.days --name-only --format=` lists the
+     files changed lately: prefer documents that mention a changed code file,
+     found with the Grep tool. If that gives fewer than three, fill up from
+     the list of documents, starting at position (week number modulo the
+     length of the list) and going on in order. `date -u +%V` prints the week
+     number.
+   - Check the paths, commands, flags, option names and defaults those three
+     state against the code. In code files, search with the Grep tool and read
+     only the lines around a match, not whole files.
+
+   **Three is a hard limit.** Do not open a fourth document to look for more,
+   also when the three were correct: stop with `noop`. The next run takes
+   others. Opening another document is allowed only to correct the same wrong
+   fact there (step 8). Name the documents you checked in `surprises`, in one
+   short entry; do not list what was correct.
 5. For each candidate, collect proof of both sides:
    - **the document:** file, line and the exact words;
    - **the code:** the file and line that define the current value. For

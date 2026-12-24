@@ -51,8 +51,9 @@ were lifted from a private repository where they run on a schedule.
   runtime's files copied in. Each run opened a labelled pull request as the App
   and cost under 0.50 US dollars by the CLI's own estimate. The pinned-commit
   run was started from a branch of this repository, not from a separate one.
-- The `dependency-triage`, `test-gaps` and `docs-drift` loops have not been
-  run.
+- The `dependency-triage`, `test-gaps` and `docs-drift` loops have each run
+  and correctly found nothing to do. None of them has opened a pull
+  request yet ([`docs/loops.md`](docs/loops.md)).
 
 Expect rough edges in setup, and please report them.
 
@@ -139,12 +140,14 @@ self-hosted runner that runs as root.
 ```
 .github/workflows/agent-loop.yml             the runtime (reusable workflow)
 .github/workflows/loop-*.yml                 the loops, manual trigger only
+.github/workflows/loops-report.yml           outcomes and cost across runs
 action.yml                                   the guardrail checks as an action
 .github/workflows/ci.yml                     script tests and guardrail checks
 .github/workflows/unattended-path-guard.yml  PR tripwire for protected paths
 .github/actions/setup-environment/           your toolchain install
 scripts/agent-precheck.sh                    PreToolUse hook: blocks destructive commands
 scripts/doctor.sh, scripts/new-loop.sh       check a setup, scaffold a loop
+scripts/loop-report.sh                       the report, from your terminal
 scripts/lib/                                 helper scripts and their tests
 .claude/rules/agent-autonomy.md              the policy
 .claude/loop-prompts/                        one prompt per loop

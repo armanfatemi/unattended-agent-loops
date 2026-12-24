@@ -4,8 +4,8 @@ name: Loop — docs-drift
 # document (never the code) and opens ONE pull request quoting both sides.
 # Finding nothing is a green `noop`.
 #
-# Not run yet in this repository. Run it by hand and read the transcript before
-# you add a schedule. Preconditions: docs/loops.md.
+# Run it by hand and read the transcript before you add a schedule.
+# Preconditions: docs/loops.md.
 #
 # This file is ONLY a trigger and a credential manifest. Behaviour lives in the
 # prompt at `.claude/loop-prompts/docs-drift.md`; the runtime lives in
@@ -38,6 +38,9 @@ jobs:
       loop_name: docs-drift
       prompt_path: .claude/loop-prompts/docs-drift.md
       timeout_minutes: 30
+      # Below the default of 10: this loop only reads. A run that reaches the
+      # cap ends in `aborted`. Raise it if your documents are long.
+      max_budget_usd: "3"
       # Empty, and it can stay empty: the loop only reads and searches. If your
       # repository has a documentation check, you could allow it, for example:
       #

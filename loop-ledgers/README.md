@@ -143,7 +143,7 @@ Two destinations, for two different readers:
 
 | Destination                                                                                                      | Written when                                                       | Read by                                                  |
 | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------- |
-| Workflow artifact `loop-ledger-<loop>-<run_id>` (`loop-ledger.jsonl`, `agent-output.log` and `run-metrics.json`) | **every** run, including no-ops and skips                          | anyone debugging a run; a reporting loop, if you add one |
+| Workflow artifact `loop-ledger-<loop>-<run_id>` (`loop-ledger.jsonl`, `agent-output.log`, `run-metrics.json`, and `retro-digest.json` if the loop wrote one) | **every** run, including no-ops and skips                          | anyone debugging a run; a reporting loop, if you add one |
 | `loop-ledgers/<loop>.jsonl` in this directory                                                                    | only on runs that open a PR — the entry is appended **in that PR** | people reading history in git                            |
 
 The split is a trade-off: a no-op run has no PR to carry a commit, and a loop

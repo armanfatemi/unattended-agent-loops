@@ -10,10 +10,17 @@ prompt on top of `agent-loop.yml`. To write your own, see `writing-a-loop.md`.
 | `test-gaps`         | Adds one test from a list people keep, and proves it can fail.   | `loop-test-gaps.yml`         |
 | `docs-drift`        | Corrects one documentation statement that the code proves wrong. | `loop-docs-drift.yml`        |
 
-**`dependency-triage`, `test-gaps` and `docs-drift` have not been run yet.**
-Their commands were checked against the tool lists and the recorded probes,
-which is not the same as a run. Expect to adjust a prompt after the first
-transcript, and please report what you had to change.
+**None of the three has opened a pull request yet.** Each has run in this
+repository and ended in a correct `noop`: `docs-drift` found no wrong
+statement, the `test-gaps` list is empty, and the only bot pull request
+changed workflow files, which `dependency-triage` leaves out. The steps after
+that point are untested. Expect to adjust a prompt after the first transcript,
+and please report what you had to change.
+
+Two of them cannot do work in this repository at all. Its only dependencies
+are GitHub Actions, and all of its code and tests are under `scripts/`, which
+is protected. They are for repositories that have a package manifest and
+ordinary source files.
 
 ## What the three have in common
 
@@ -124,8 +131,13 @@ the document and the code with file and line.
 into the ledger's `surprises`, which only the run's artifact keeps if no pull
 request is opened. Read those: a document that is right about code that is
 wrong is a bug report. It also cannot edit files under `.claude/` or a
-protected document such as `CLAUDE.md`, and it reads at most ten documents per
-run, so a `noop` does not mean the documentation is correct.
+protected document such as `CLAUDE.md`, and it checks at most three documents
+per run, so a `noop` does not mean the documentation is correct.
+
+**Cost:** the first run, with a looser limit on documents, read almost every
+document in this repository and cost 3.77 US dollars by the CLI's estimate. The
+prompt now stops at three, and the next run cost 1.86. The caller sets
+`max_budget_usd` to 3.
 
 **Tools and hosts:** none beyond the baseline.
 
