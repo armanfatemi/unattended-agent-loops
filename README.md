@@ -52,7 +52,7 @@ were lifted from a private repository where they run on a schedule.
   and cost under 0.50 US dollars by the CLI's own estimate. The pinned-commit
   run was started from a branch of this repository, not from a separate one.
 - The `dependency-triage`, `test-gaps` and `docs-drift` loops have each run
-  once and correctly found nothing to do. None of them has opened a pull
+  and correctly found nothing to do. None of them has opened a pull
   request yet ([`docs/loops.md`](docs/loops.md)).
 
 Expect rough edges in setup, and please report them.

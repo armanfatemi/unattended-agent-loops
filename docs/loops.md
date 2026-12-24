@@ -10,7 +10,7 @@ prompt on top of `agent-loop.yml`. To write your own, see `writing-a-loop.md`.
 | `test-gaps`         | Adds one test from a list people keep, and proves it can fail.   | `loop-test-gaps.yml`         |
 | `docs-drift`        | Corrects one documentation statement that the code proves wrong. | `loop-docs-drift.yml`        |
 
-**None of the three has opened a pull request yet.** Each has run once in this
+**None of the three has opened a pull request yet.** Each has run in this
 repository and ended in a correct `noop`: `docs-drift` found no wrong
 statement, the `test-gaps` list is empty, and the only bot pull request
 changed workflow files, which `dependency-triage` leaves out. The steps after
@@ -136,7 +136,8 @@ per run, so a `noop` does not mean the documentation is correct.
 
 **Cost:** the first run, with a looser limit on documents, read almost every
 document in this repository and cost 3.77 US dollars by the CLI's estimate. The
-prompt now stops at three, and the caller sets `max_budget_usd` to 3.
+prompt now stops at three, and the next run cost 1.86. The caller sets
+`max_budget_usd` to 3.
 
 **Tools and hosts:** none beyond the baseline.
 
