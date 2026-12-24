@@ -23,10 +23,11 @@ Copy this repository's contents into yours, keeping the paths:
 | `.claude/settings.json`                       | Registers the hook. Merge it into yours if you have one.       |
 | `.claude/rules/agent-autonomy.md`             | The policy loops run under.                                    |
 | `.claude/loop-prompts/`, `loop-ledgers/`      | Prompts, and the ledger schema.                                |
-| `.gitignore` entries                          | Two scratch file names the agent writes and deletes.           |
+| `.gitignore` entries                          | Scratch file names the agent writes.                           |
 
-Copy rather than call the workflow from this repository: `agent-loop.yml` runs
-the scripts and the local action from _your_ checkout.
+You can also skip this step and call `agent-loop.yml` from this repository at a
+commit you pin. [`use-as-a-package.md`](use-as-a-package.md) says what to add
+instead and what you then do without. Steps 2, 3 and 5 are the same.
 
 Then run the tests locally. They need `bash` and `jq` and make no network
 calls:
@@ -88,8 +89,8 @@ not exist.
 3. **Protected paths.** `PROTECTED_GLOBS` and the matcher below it in
    `scripts/lib/unattended-path-guard.sh` list the paths the App must not
    change. The defaults cover workflows, the guard scripts, agent settings and
-   prompts, package-registry and MCP configuration, Dockerfiles and three
-   infrastructure directories. Add yours; update the test with them.
+   prompts, a root `action.yml`, package-registry and MCP configuration,
+   Dockerfiles and three infrastructure directories. Add yours; update the test with them.
 
 ## 5. Protect the default branch
 
@@ -150,6 +151,9 @@ three must be rejected. If you have a push ruleset, also try a branch that
 edits a file under `scripts/lib/`.
 
 ## 6. Run the smoke loop
+
+First run `scripts/doctor.sh`. It reads your settings, changes nothing, and
+lists what is missing from steps 3 to 5 ([`doctor.md`](doctor.md)).
 
 Actions → "Loop — smoke" → Run workflow. A good run:
 
