@@ -51,9 +51,12 @@ were lifted from a private repository where they run on a schedule.
   [separate one](https://github.com/armanfatemi/unattended-agent-loops-sandbox).
   Each run opened a labelled pull request as the App and cost under 0.60 US
   dollars by the CLI's own estimate.
-- `test-gaps` and `dependency-triage` have each opened one pull request in that
-  test repository. `docs-drift` has run and found nothing to correct, so it has
-  not opened one yet ([`docs/loops.md`](docs/loops.md)).
+- `test-gaps`, `dependency-triage` and `docs-drift` have each opened one pull
+  request in that test repository ([`docs/loops.md`](docs/loops.md)).
+- There, a run that reached its spend cap and a run that reached its timeout
+  were both stopped and recorded as `aborted`, and a host outside the egress
+  list was reachable only for the loop that listed it in
+  `extra_allowed_endpoints`.
 
 Expect rough edges in setup, and please report them.
 

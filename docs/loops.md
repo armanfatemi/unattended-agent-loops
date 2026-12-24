@@ -16,9 +16,10 @@ that calls the runtime at a pinned commit, `test-gaps` opened
 [a pull request](https://github.com/armanfatemi/unattended-agent-loops-sandbox/pull/5)
 with one test and the proof that it can fail, and `dependency-triage` opened
 [one](https://github.com/armanfatemi/unattended-agent-loops-sandbox/pull/6)
-that combines two Dependabot updates. They cost 0.79 and 1.14 US dollars by
-the CLI's estimate. `docs-drift` has only ended in `noop`, so its steps from
-the correction to the pull request are untested. That is one small repository:
+that combines two Dependabot updates. `docs-drift` opened
+[one](https://github.com/armanfatemi/unattended-agent-loops-sandbox/pull/7)
+that corrects a default we had changed in the code only. They cost 0.79, 1.14
+and 0.66 US dollars by the CLI's estimate. That is one small repository:
 expect to adjust a prompt after your first transcript, and please report what
 you had to change.
 
