@@ -10,12 +10,18 @@ prompt on top of `agent-loop.yml`. To write your own, see `writing-a-loop.md`.
 | `test-gaps`         | Adds one test from a list people keep, and proves it can fail.   | `loop-test-gaps.yml`         |
 | `docs-drift`        | Corrects one documentation statement that the code proves wrong. | `loop-docs-drift.yml`        |
 
-**None of the three has opened a pull request yet.** Each has run in this
-repository and ended in a correct `noop`: `docs-drift` found no wrong
-statement, the `test-gaps` list is empty, and the only bot pull request
-changed workflow files, which `dependency-triage` leaves out. The steps after
-that point are untested. Expect to adjust a prompt after the first transcript,
-and please report what you had to change.
+**What has been run.** In a separate
+[test repository](https://github.com/armanfatemi/unattended-agent-loops-sandbox)
+that calls the runtime at a pinned commit, `test-gaps` opened
+[a pull request](https://github.com/armanfatemi/unattended-agent-loops-sandbox/pull/5)
+with one test and the proof that it can fail, and `dependency-triage` opened
+[one](https://github.com/armanfatemi/unattended-agent-loops-sandbox/pull/6)
+that combines two Dependabot updates. `docs-drift` opened
+[one](https://github.com/armanfatemi/unattended-agent-loops-sandbox/pull/7)
+that corrects a default we had changed in the code only. They cost 0.79, 1.14
+and 0.66 US dollars by the CLI's estimate. That is one small repository:
+expect to adjust a prompt after your first transcript, and please report what
+you had to change.
 
 Two of them cannot do work in this repository at all. Its only dependencies
 are GitHub Actions, and all of its code and tests are under `scripts/`, which
@@ -76,6 +82,12 @@ one pull request that lists them.
 manifests and lockfiles, and pull requests that conflict with the rest of the
 group. It cannot see whether the bot's own pull request passed CI: the App has
 no Checks permission.
+
+**Expect it to combine only some of them.** Bot pull requests for one npm
+directory all edit the same two files, so updates to neighbouring lines
+conflict, and the loop drops the one that does. In the test repository it
+combined two of three. If you use Dependabot, its own `groups` setting avoids
+the conflict and may be all you need.
 
 **Afterwards:** the loop does not touch the bot's pull requests. Bots usually
 close theirs once the update is on the default branch; close any that stay.
