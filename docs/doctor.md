@@ -52,7 +52,7 @@ out of a ruleset. Those lines are then `UNKNOWN`.
 | `token:approve`               | GitHub Actions can approve pull requests.                                                                                                                                      |
 | `prompt:<file>`               | A loop workflow's `prompt_path` does not exist.                                                                                                                                |
 | `loop:<file>`, `loops`        | A `loop_name` is not a plain name. Otherwise these lines appear only when a workflow could not be read, or when there is no loop at all.                                        |
-| `pr-cap`                      | `UNATTENDED_PR_CAP` is set to something other than a positive whole number. The runtime's comparison then fails and the run goes ahead. Above 100 is a `WARN`: the runtime counts no further. |
+| `pr-cap`                      | `UNATTENDED_PR_CAP` is set to something other than a positive whole number. Every run then fails, or, at 0, skips. |
 | `egress`                      | Never. It is a `WARN` on a private repository, where harden-runner enforces nothing without a StepSecurity plan.                                                                |
 | `push-ruleset`                | Never. It is information: a public repository cannot have one.                                                                                                                 |
 

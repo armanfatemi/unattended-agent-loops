@@ -122,6 +122,7 @@ Around it:
    without changing it, and `scripts/new-loop.sh` writes the files of a new
    loop.
 3. [`docs/loops.md`](docs/loops.md): the loops that come with the repository.
+   [`docs/loop-report.md`](docs/loop-report.md) shows what they did across runs.
 4. [`docs/writing-a-loop.md`](docs/writing-a-loop.md): add a loop of your own.
 5. [`docs/design-notes.md`](docs/design-notes.md): why each control exists and
    what is left open.

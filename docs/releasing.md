@@ -49,7 +49,8 @@ no longer read?
 - The runtime takes something away that a loop may use: a baseline tool, an
   allowed host, an environment variable, run time.
 - The artifact changes: its name (`loop-ledger-<loop_name>-<run_id>`) or the
-  files in it (`loop-ledger.jsonl`, `agent-output.log`, `retro-digest.json`).
+  files in it (`loop-ledger.jsonl`, `agent-output.log`, `retro-digest.json`,
+  `run-metrics.json`).
 - The ledger format changes: a field is removed, renamed or given another
   type, or `outcome` gets a new value
   ([`loop-ledgers/README.md`](../loop-ledgers/README.md)).

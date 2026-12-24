@@ -35,6 +35,11 @@ Nothing has been released yet.
   ([`loop-ledgers/README.md`](loop-ledgers/README.md#run-metrics)). The job
   summary shows the cost, the turns, the number of denied calls and the stop
   reason.
+- `agent-loop.yml` can be called from another repository at a commit SHA, with
+  no copied files ([`docs/use-as-a-package.md`](docs/use-as-a-package.md)). The
+  `extra_allowed_endpoints` input adds exact hosts to the egress list.
+- `scripts/loop-report.sh` and the `loops-report.yml` workflow, which show what
+  the loops did across runs ([`docs/loop-report.md`](docs/loop-report.md)).
 - Weekly Dependabot version updates for the pinned actions. They start when
   `.github/dependabot.yml` reaches the default branch.
 - This changelog and [`docs/releasing.md`](docs/releasing.md).
@@ -49,6 +54,10 @@ Nothing has been released yet.
   when the open pull requests cannot be counted. Both used to let the run start
   as if the queue were under the cap. A cap over 100 now works; it could never
   be reached before.
+- A run that times out or is cancelled is recorded as `aborted`. It could be
+  recorded as `noop` before.
+- The runtime sets the default permission mode itself, so a mode in the calling
+  repository's `.claude/settings.json` no longer applies to a loop.
 - The runtime keeps `.loop-pr-body.md` out of a consumer's commits.
 - The loop guardrails and the pin check moved out of `ci.yml` into
   `scripts/lib/loop-guardrails.sh` and `scripts/lib/check-pins.sh`, each with
