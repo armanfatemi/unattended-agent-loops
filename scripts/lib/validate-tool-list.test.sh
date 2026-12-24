@@ -105,10 +105,10 @@ done
 # workflow stages them to, and no glob over that directory.
 GUARD_DIR="$(sed -n 's/^  GUARD_DIR: //p' "${WORKFLOW}")"
 if [ -n "${GUARD_DIR}" ]; then ok; else bad "no workflow-level GUARD_DIR in ${WORKFLOW}"; fi
-for h in loop-ledger-append gh-api-read gh-actions-read write-retro-digest; do
+for h in loop-ledger-append gh-api-read gh-actions-read write-retro-digest unattended-path-guard; do
   if grep -qxF "Bash(${GUARD_DIR}/scripts/lib/${h}.sh:*)" <<< "${ALLOW_BLOCK}"; then ok; else bad "baseline allow is missing the staged ${h}.sh"; fi
 done
-if [ "$(grep -c '^Bash(/' <<< "${ALLOW_BLOCK}")" = 4 ]; then ok; else bad "baseline allow has an absolute Bash rule other than the four staged helpers"; fi
+if [ "$(grep -c '^Bash(/' <<< "${ALLOW_BLOCK}")" = 5 ]; then ok; else bad "baseline allow has an absolute Bash rule other than the five staged helpers"; fi
 for e in 'Bash(/opt/unattended-agent-guard/scripts/lib/*)' 'Bash(/opt/unattended-agent-guard/*)' \
   'Bash(/opt/unattended-agent-guard/scripts/lib/../../../../bin/bash:*)' 'Bash(/opt/unattended-agent-guard/scripts/lib/x.sh)' \
   'Bash(/opt/unattended-agent-guard/scripts/lib/sub/x.sh:*)' 'Bash(/opt/unattended-agent-guard/scripts/agent-precheck.sh:*)' \

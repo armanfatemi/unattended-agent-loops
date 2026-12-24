@@ -270,7 +270,7 @@ the two repositories are the same one.
   a writable source for a later step. The setup action still has sudo after
   that, so the copy is compared with the manifest, a step output, right before
   sudo is revoked, and again after the agent.
-- **Four exact rules for the helpers.** The agent runs the staged scripts by
+- **Five exact rules for the helpers.** The agent runs the staged scripts by
   absolute path. The tool-list grammar admits an absolute command only for a
   named `.sh` file in that directory, with no glob, so `..` does not fit.
   They have mode 0555 because `bash <path>` is denied. Their paths reach the
@@ -288,8 +288,8 @@ the two repositories are the same one.
   precedence, and the same probe was then refused.
 
 Residual: whoever can push to the commit you pin controls the run, which is
-why the pin is a SHA. The text checks in C5 and L8 run in this repository's
-CI, not in the caller's.
+why the pin is a SHA. The L8 checks reach the caller's workflows only if that
+repository adds the guardrails action (`guardrails-action.md`).
 
 ## Known residuals
 

@@ -37,7 +37,7 @@ export PATH="${WORK}/bin:${PATH}" CHOWN_LOG="${WORK}/chown.log"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 
-HELPERS="loop-ledger-append gh-api-read gh-actions-read write-retro-digest"
+HELPERS="loop-ledger-append gh-api-read gh-actions-read write-retro-digest unattended-path-guard"
 
 # fresh <name>: a consumer workspace with a runtime checkout inside it.
 # Sets WS, RT, SHA, GUARD and OUT.

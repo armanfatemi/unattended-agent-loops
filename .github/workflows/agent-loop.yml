@@ -189,7 +189,7 @@ env:
   # contents:write-capable App token, so the CLI version is a real supply-chain
   # surface. Bumps are a one-line PR, reviewed like any other dependency bump.
   CLAUDE_CLI_VERSION: "2.1.223"
-  # Where the root-owned copy of the runtime goes. The four helper-script
+  # Where the root-owned copy of the runtime goes. The five helper-script
   # rules in BASELINE_ALLOW and the grammar in scripts/lib/validate-tool-list.sh
   # spell the same path out; their tests fail if one of them moves alone.
   # Steps that run after the setup action read it from a step output instead:
@@ -621,7 +621,7 @@ jobs:
       #    (prefix matching). Callers must put `--repo/-R` AFTER the
       #    subcommand. Never add `merge`, `review` or the bare group here.
       #
-      #    The helper scripts are allowed twice. The four absolute rules name
+      #    The helper scripts are allowed twice. The five absolute rules name
       #    the staged, read-only copies, one file each: they work in every
       #    repository, and the agent is told to use them (step 7). The two
       #    `scripts/lib/*` rules cover wrappers a repository adds of its own
@@ -704,6 +704,7 @@ jobs:
             Bash(/opt/unattended-agent-guard/scripts/lib/gh-api-read.sh:*)
             Bash(/opt/unattended-agent-guard/scripts/lib/gh-actions-read.sh:*)
             Bash(/opt/unattended-agent-guard/scripts/lib/write-retro-digest.sh:*)
+            Bash(/opt/unattended-agent-guard/scripts/lib/unattended-path-guard.sh:*)
           BASELINE_DENY: |
             WebFetch
             WebSearch

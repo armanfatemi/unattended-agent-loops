@@ -55,5 +55,13 @@ while IFS= read -r h; do
   if [ -f "${HERE}/${h}" ]; then ok; else bad "names a helper that does not exist: ${h}"; fi
 done <<< "${NAMED}"
 
+# Every helper a shipped loop prompt tells the agent to run is one of them;
+# otherwise that loop is denied in a repository that calls the runtime.
+if [ -d "${ROOT}/.claude/loop-prompts" ]; then
+  while IFS= read -r h; do
+    if grep -qxF "${h}" <<< "${NAMED}"; then ok; else bad "a loop prompt uses scripts/lib/${h}, which is not a staged helper"; fi
+  done < <(grep -ohE 'scripts/lib/[a-z0-9-]+\.sh' "${ROOT}"/.claude/loop-prompts/*.md | sed 's|.*/||' | sort -u)
+fi
+
 echo "agent-preamble: ${PASS} passed, ${FAIL} failed"
 [ "${FAIL}" -eq 0 ]

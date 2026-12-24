@@ -4,13 +4,14 @@ Call the runtime from your own repository without copying it. Your repository
 holds a caller workflow and a prompt file. The scripts, the hook, the policy
 and the workflow itself come from the commit you pin.
 
-Copying everything (`setup.md`, step 1) still works and gives you more: your
-own CI checks on the loop workflows and the pull-request path guard. "What
-the package does not bring" below lists the difference.
+Copying everything (`setup.md`, step 1) still works and gives you more: the
+CI checks on the loop workflows and the pull-request path guard. "What the
+package does not bring" below lists the difference.
 
 ## What you add
 
-Two files. First the caller, `.github/workflows/loop-housekeeping.yml`:
+Two files. `scripts/new-loop.sh <name> --remote <sha>` from a clone of this
+repository writes both ([`doctor.md`](doctor.md)). By hand, first the caller, `.github/workflows/loop-housekeeping.yml`:
 
 ```yaml
 name: Loop — housekeeping
@@ -59,8 +60,8 @@ private key. A branch or a tag can be moved to other code; a commit cannot.
 Read the diff between the two commits before you change the pin.
 
 Do not write `secrets: inherit`, do not add an `environment:` key, and do not
-grant a write scope. In your repository nothing checks this unless you add a
-check (see below).
+grant a write scope. In your repository nothing checks this until you add the
+[guardrails action](guardrails-action.md).
 
 ## What you still configure per repository
 
@@ -73,7 +74,7 @@ The package brings no accounts and no settings. Each repository needs, from
   labels `unattended` plus one per loop (step 3);
 - the branch ruleset on the default branch, without the App on its bypass
   list (step 5). This is the only thing that stops the App merging. For the
-  required checks, name your own;
+  required checks, name the guardrails action's job and your own;
 - the push ruleset on protected paths, where your plan has it (step 5);
 - a look at the harden-runner notice in the first run's summary (step 7). On
   a private repository without a StepSecurity plan, the egress block enforces
@@ -89,7 +90,9 @@ The package brings no accounts and no settings. Each repository needs, from
 
 The agent runs the helper scripts from `/opt/unattended-agent-guard/scripts/lib/`,
 a read-only copy outside your checkout, and is told so in its system prompt. A
-prompt that says `scripts/lib/loop-ledger-append.sh` works unchanged. The two
+prompt that says `scripts/lib/loop-ledger-append.sh` works unchanged. The
+protected-path list in that copy is the default one, so
+`unattended-path-guard.sh match` does not know paths you protect yourself. The two
 scratch files those scripts read are kept out of commits for you.
 
 ## Extra egress hosts
@@ -119,9 +122,11 @@ Add package registries. Do not add a host that accepts uploads from anyone.
 
 ## What the package does not bring
 
-- **The CI checks on your loop workflows.** `ci.yml` in this repository
-  rejects `secrets: inherit`, an `environment:` key, a write scope and an
-  unpinned action. It does not run in yours.
+- **The CI checks on your loop workflows.** Calling the runtime does not
+  check the caller for `secrets: inherit`, an `environment:` key, a write
+  scope or an unpinned action. Add the
+  [guardrails action](guardrails-action.md) to your repository and make its
+  job a required check.
 - **The pull-request path guard.** `unattended-path-guard.yml` and its script
   are not part of the reusable workflow. Copy both if you cannot have a push
   ruleset; without either, only the reviewer stops an App pull request that

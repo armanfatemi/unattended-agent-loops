@@ -27,6 +27,7 @@ The runtime's helper scripts are in ${GUARD_DIR}/scripts/lib/, which is read-onl
 - gh-api-read.sh
 - gh-actions-read.sh
 - write-retro-digest.sh
+- unattended-path-guard.sh
 Where the prompt, a skill or a rule names one of these as scripts/lib/<name>, run it by its full path instead. Type the path literally as the first word of the command, with no interpreter in front and no shell variable, from the repository root. For example:
 ${GUARD_DIR}/scripts/lib/loop-ledger-append.sh .loop-ledger-entry.json
 TEXT

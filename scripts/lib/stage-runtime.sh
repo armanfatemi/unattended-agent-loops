@@ -88,6 +88,7 @@ REQUIRED=(
   scripts/lib/gh-api-read.sh
   scripts/lib/gh-actions-read.sh
   scripts/lib/write-retro-digest.sh
+  scripts/lib/unattended-path-guard.sh
   .github/workflows/agent-loop.yml
 )
 for f in "${REQUIRED[@]}"; do
