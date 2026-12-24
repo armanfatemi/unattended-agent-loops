@@ -78,6 +78,10 @@ Before any expensive step, the workflow counts open PRs labelled `unattended`.
 At or above the cap it writes `skipped_backpressure` and exits green. Green,
 because a full review queue is the system working as designed.
 
+When the cap is not a whole number, or GitHub does not return a list of pull
+requests, the step fails and the run ends `aborted`. Neither may read as
+"under the cap": an unknown count is not zero.
+
 ### L8. Scheduled workflows must not be able to reach the deploy perimeter
 
 A branch-restricted deployment Environment keeps PR and branch workflows away
@@ -91,6 +95,52 @@ takes the repository's default grant, which may be read-write. The check
 runs on pull requests (`ci.yml`), where it can block the diff that introduces
 a violation. A check inside the loop would run after the secrets were already
 injected. C5 says what these checks miss.
+
+### L9. A spend cap, and a record of what each run cost
+
+Without a cap, a run that goes in circles is stopped only by the timeout. The
+`max_budget_usd` input goes to the CLI as `--max-budget-usd`. Reaching it
+makes the CLI exit 1, so the step fails, the run is red and the last ledger
+entry is `aborted` with a line that names the cap. That holds even when the
+agent had already opened its pull request and written `done`.
+
+**It can be overshot.** The CLI compares its own estimate with the cap after
+a response has arrived and been paid for. Measured at the pinned version
+against a stub API, a run with a cap of 1 USD and a single response priced at
+22.505 USD ended at 22.505. The overshoot is the price of
+the last response, or of several when subagents run at the same time.
+Subagents count towards the cap. The amount is computed by the CLI from
+token counts and list prices, so it is an estimate. The hard limit is a spend
+limit on the API key's workspace; set one as well.
+
+**The default is 10 USD, not "no cap".** Nothing has been released yet, so
+this is the one time a default can be set without breaking a caller who
+updates a pin; adding it later would be a major change (`releasing.md`). The
+figure is a judgement, not a measurement, because no earlier run recorded its
+cost. It is meant to be above what a loop that opens one pull request needs
+and to stop one that is stuck. Adjust it per loop once `run-metrics.json`
+shows real figures. The range is 0.01 to 100. There is no value for "no cap",
+and an empty one is refused, so an unset variable in a caller cannot remove
+it. The `preflight` job checks the amount, because the CLI's own check
+accepts `Infinity`.
+
+**The record.** The CLI runs with `--output-format stream-json`. Its output
+goes to a file and not through a pipe, so nothing that reads it can change
+the exit status, which alone decides the step's result. A later step turns the
+file into `agent-output.log`, now the whole session and not only the closing
+message, and into `run-metrics.json`: cost, turns, duration, stop reason and
+the denied tool calls (schema: `loop-ledgers/README.md`). If that step fails,
+the run keeps the result it had.
+
+That output is untrusted: the agent chooses the tool names, and code it runs
+can rewrite the file. Only bounded numbers, a stop reason from a closed set
+and strings shaped like a tool name are copied from it. That keeps text out;
+it does not make the figures true. An agent that forges its output can report
+a lower cost. The API provider's usage page is the record for money.
+
+A call to a tool the CLI has removed altogether, such as `WebFetch` when it is
+denied without a pattern, fails as "No such tool available" and is not
+counted as a denial. Look for those in the transcript.
 
 ## Containing the agent
 
@@ -176,12 +226,17 @@ what such a write can do; egress cannot. Two consequences are easy to miss:
   never enters the agent's job: the agent writes a file and a separate job in
   the caller posts it.
 - GitHub masks secrets in the log UI but not inside uploaded artifacts. After
-  the agent exits, the transcript, the ledger and the digest are scrubbed of
-  every known secret value (plain, base64, URL-encoded and hex forms), checked
+  the agent exits, the transcript, the ledger, the digest and the run metrics
+  are scrubbed of every known secret value (plain, base64, URL-encoded and hex forms), checked
   again, and copied without following symlinks before upload. If a value
   survives, the upload is skipped and the run fails.
 - The job summary is built from fixed strings and workflow-owned values, never
-  from agent output.
+  from agent-written text. The cost, the number of turns and the number of
+  denied calls come from the CLI's output (L9); they are shown as numbers, and
+  the stop reason as one word from a closed set. Tool names are not shown.
+- The transcript in the artifact holds every tool result, so it repeats what
+  the agent read. Tool results are not printed to the run log, which nothing
+  scrubs beyond GitHub's own masking.
 
 Honest limits: the scrub knows only the secret values the workflow lists,
 does not catch a split or transformed value, and covers the uploaded files,

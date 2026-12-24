@@ -151,6 +151,25 @@ on:
         required: false
         type: string
         default: ""
+      max_budget_usd:
+        description: >-
+          Spend cap for one run in US dollars, from 0.01 to 100 with at most
+          two decimals (design note L9). Passed to the CLI as
+          `--max-budget-usd` and checked by
+          `scripts/lib/validate-budget.sh` in `preflight`. A run that reaches
+          it is stopped, fails, and is recorded as `aborted`.
+
+          Not a hard limit: the CLI compares its own cost estimate with the
+          cap after each model response, so a run can end above it by the
+          cost of the last response, or of several when subagents run at the
+          same time. Set a limit on the API key's workspace as well.
+
+          The default is meant to stop a run that has gone wrong, not to fit
+          a budget. There is no value for "no cap", and an empty one is
+          refused, so an unset variable in the caller cannot remove it.
+        required: false
+        type: string
+        default: "10"
 
     secrets:
       ANTHROPIC_API_KEY:
@@ -211,7 +230,11 @@ jobs:
   #      the repository and commit this file was loaded from (design note C6).
   #      They do not exist on GitHub Enterprise Server; an empty `ref` would
   #      make checkout fall back to a default branch, so refuse instead.
-  #   2. Is `extra_allowed_endpoints` a list of exact hosts? harden-runner
+  #   2. Is `max_budget_usd` an amount the runtime accepts? Checked here
+  #      because this is the first place with the script, before anything
+  #      slow or costly. The agent job takes the checked value from this job's
+  #      output.
+  #   3. Is `extra_allowed_endpoints` a list of exact hosts? harden-runner
   #      must be the agent job's first step and reads its list right there,
   #      so a check inside that job would come after the use. The agent job
   #      takes the list from this job's OUTPUT, never from the raw input, so
@@ -231,6 +254,7 @@ jobs:
       runtime_repository: ${{ steps.source.outputs.repository }}
       runtime_sha: ${{ steps.source.outputs.sha }}
       extra_allowed_endpoints: ${{ steps.endpoints.outputs.list }}
+      max_budget_usd: ${{ steps.budget.outputs.amount }}
     steps:
       - name: Resolve the runtime's own commit
         id: source
@@ -266,6 +290,16 @@ jobs:
           LIST="$(bash scripts/lib/validate-endpoints.sh)"
           echo "Extra egress endpoints: ${LIST:-none}"
           echo "list=${LIST}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate `max_budget_usd`
+        id: budget
+        env:
+          MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
+        run: |
+          set -euo pipefail
+          AMOUNT="$(bash scripts/lib/validate-budget.sh)"
+          echo "Spend cap for this run: ${AMOUNT} USD"
+          echo "amount=${AMOUNT}" >> "$GITHUB_OUTPUT"
 
   agent-loop:
     name: ${{ inputs.loop_name }}
@@ -481,38 +515,15 @@ jobs:
       #
       #    Green, not red: a full review queue is the system working as
       #    designed. Chronic saturation means review capacity, not the loops,
-      #    is the bottleneck.
+      #    is the bottleneck. Red when the cap is not a whole number or the
+      #    pull requests cannot be counted: the run must not start on a guess.
       # ---------------------------------------------------------------------
       - name: Backpressure check
         id: backpressure
         env:
           GH_TOKEN: ${{ github.token }}
           PR_CAP: ${{ vars.UNATTENDED_PR_CAP }}
-        run: |
-          set -euo pipefail
-
-          CAP="${PR_CAP:-}"
-          if [ -z "${CAP}" ]; then
-            CAP=5
-            echo "::warning::Repo variable UNATTENDED_PR_CAP is unset; falling back to ${CAP}."
-          fi
-
-          # Drafts are included on purpose — a draft PR still occupies a slot in
-          # the human review queue. `--limit 100` only guards against a future
-          # cap above gh's default page size of 30; it does not change the
-          # count at any sane cap.
-          OPEN="$(gh pr list --label unattended --state open --limit 100 --json number | jq length)"
-
-          echo "Open \`unattended\` PRs: ${OPEN} (cap ${CAP})"
-          echo "open_prs=${OPEN}" >> "$GITHUB_OUTPUT"
-          echo "cap=${CAP}" >> "$GITHUB_OUTPUT"
-
-          if [ "${OPEN}" -ge "${CAP}" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Backpressure cap reached (${OPEN} >= ${CAP}) — skipping this run (green)."
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash "${GUARD_DIR}/scripts/lib/backpressure-check.sh"
 
       # Only when the run actually stops here. A `run_on_backpressure` loop
       # keeps going and writes its own entry from inside the agent, so
@@ -994,6 +1005,16 @@ jobs:
       #    use for them, and a write to GITHUB_ENV/GITHUB_PATH would steer
       #    every later step. (Hygiene only — the files still exist under
       #    $RUNNER_TEMP for anything that goes looking.)
+      #
+      #    `--max-budget-usd` is the spend cap (design note L9). On reaching it
+      #    the CLI exits 1, which fails this step like any other agent failure.
+      #
+      #    `--output-format stream-json` (which needs `--verbose` in `-p` mode)
+      #    prints one JSON event per line. Both streams go straight to files,
+      #    with no pipe, so nothing that reads them can change the CLI's exit
+      #    status, and that status alone decides this step's result. Step 7b2
+      #    turns the files into `agent-output.log` and `run-metrics.json`. The
+      #    two raw files are not scrubbed and must never be uploaded.
       # ---------------------------------------------------------------------
       - name: Run the loop agent
         id: agent
@@ -1034,6 +1055,8 @@ jobs:
           LOOP_MODEL: ${{ inputs.model }}
           GUARD_DIR: ${{ steps.runtime.outputs.dir }}
           GUARD_SETTINGS: ${{ steps.runtime.outputs.settings }}
+          # The amount `preflight` validated, never the raw input.
+          MAX_BUDGET_USD: ${{ needs.preflight.outputs.max_budget_usd }}
           # Drop non-essential CLI traffic (telemetry, error reporting, update
           # checks) so the egress allowlist (step -1) only needs the API.
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
@@ -1041,7 +1064,8 @@ jobs:
           set -euo pipefail
 
           LEDGER="${RUNNER_TEMP}/loop-ledger.jsonl"
-          LOG="${RUNNER_TEMP}/agent-output.log"
+          STREAM="${RUNNER_TEMP}/agent-stream.jsonl"
+          STDERR="${RUNNER_TEMP}/agent-stderr.log"
 
           # The agent appends its own ledger entry here before exiting.
           : > "${LEDGER}"
@@ -1073,6 +1097,11 @@ jobs:
             echo "::error::Staged hook settings overlay not found; refusing to run the agent without it."
             exit 1
           fi
+          if [ -z "${MAX_BUDGET_USD:-}" ]; then
+            echo "::error::No validated spend cap; refusing to run the agent without one."
+            exit 1
+          fi
+          echo "Spend cap: ${MAX_BUDGET_USD} USD (an estimate, checked after each response)"
           PREAMBLE="$(bash "${GUARD_DIR}/scripts/lib/agent-preamble.sh" "${GUARD_DIR}" "${GITHUB_WORKSPACE}")"
 
           set +e
@@ -1083,11 +1112,13 @@ jobs:
               --append-system-prompt "${PREAMBLE}" \
               --allowedTools "${ALLOWED_TOOLS}" \
               --disallowedTools "${DISALLOWED_TOOLS}" \
-              2>&1 | tee "${LOG}"
-          AGENT_EXIT="${PIPESTATUS[0]}"
+              --max-budget-usd "${MAX_BUDGET_USD}" \
+              --output-format stream-json --verbose \
+              > "${STREAM}" 2> "${STDERR}"
+          AGENT_EXIT="$?"
           set -e
 
-          echo "Agent exited with ${AGENT_EXIT}"
+          echo "Agent exited with ${AGENT_EXIT}. Its closing message is in the step \"Write the transcript and the run metrics\"; the full transcript is in the artifact."
           exit "${AGENT_EXIT}"
 
       # ---------------------------------------------------------------------
@@ -1141,10 +1172,54 @@ jobs:
           echo "✅ The staged runtime matches its manifest; workspace copies carry no uncommitted change."
 
       # ---------------------------------------------------------------------
+      # 7b2. Turn the CLI's output into the transcript a person reads
+      #      (`agent-output.log`) and the run's figures (`run-metrics.json`):
+      #      design note L9. `always()` covers a run that failed or was
+      #      stopped by the timeout, where the figures the CLI did not get to
+      #      print are null.
+      #
+      #      `continue-on-error`: a failure here must not turn a good run red.
+      #      It cannot turn a bad one green either, because the agent step has
+      #      already failed the job. Only the closing message goes to the run
+      #      log, which nothing scrubs; tool results go to the artifact, which
+      #      step 7c scrubs. Both scripts treat their input as untrusted.
+      # ---------------------------------------------------------------------
+      - name: Write the transcript and the run metrics
+        if: always() && steps.guard.outcome == 'success' && steps.agent.outcome != 'skipped'
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: /bin/bash --noprofile --norc -p -euo pipefail {0}
+        env:
+          GUARD_DIR: ${{ steps.runtime.outputs.dir }}
+          ARTIFACT_DIR: ${{ runner.temp }}
+          LOOP_NAME: ${{ inputs.loop_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MAX_BUDGET_USD: ${{ needs.preflight.outputs.max_budget_usd }}
+        run: |
+          export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+          unset BASH_ENV ENV
+          LIB="${GUARD_DIR}/scripts/lib"
+          STREAM="${ARTIFACT_DIR}/agent-stream.jsonl"
+          METRICS="${ARTIFACT_DIR}/run-metrics.json"
+
+          # Each part runs even if the one before it failed.
+          FAILED=0
+          bash -p "${LIB}/render-transcript.sh" full "${STREAM}" "${ARTIFACT_DIR}/agent-stderr.log" "${ARTIFACT_DIR}/agent-output.log" || FAILED=1
+          bash -p "${LIB}/run-metrics.sh" write "${STREAM}" "${METRICS}" || FAILED=1
+          echo "The agent's closing message:"
+          bash -p "${LIB}/render-transcript.sh" final "${STREAM}" || FAILED=1
+
+          if [ "$(bash -p "${LIB}/run-metrics.sh" stop-reason "${METRICS}")" = max_budget ]; then
+            echo "::error::Spend cap reached: the agent was stopped at max_budget_usd=${MAX_BUDGET_USD}. Work it had not pushed is lost. Read the transcript before you raise the cap."
+          fi
+          exit "${FAILED}"
+
+      # ---------------------------------------------------------------------
       # 7c. Scrub secrets from everything the artifact upload carries
       #     (design note C3). GitHub masks registered
       #     secrets in the UI log but NOT inside an uploaded artifact, and the
-      #     transcript, the ledger and the retro digest are all agent-written.
+      #     transcript, the ledger, the retro digest and the run metrics are
+      #     all written by the agent or made from its output.
       #
       #     `scripts/lib/scrub-secrets.sh` replaces the plain, base64/base64url,
       #     URL-encoded and hex forms of each value below with
@@ -1179,12 +1254,12 @@ jobs:
           unset BASH_ENV ENV
           SCRIPT="${GUARD_DIR:?the runtime was not staged}/scripts/lib/scrub-secrets.sh"
           echo "Using ${SCRIPT}"
-          # All three files are agent-written. A symlink (or a directory, FIFO,
+          # The agent can write to all four files. A symlink (or a directory, FIFO,
           # …) in their place could point the scrub's in-place rewrite, and
           # the upload, at a file outside $RUNNER_TEMP. Fail closed: a failure
           # here skips the upload. Re-checked right before the upload too.
           BAD=0
-          for f in agent-output.log loop-ledger.jsonl retro-digest.json; do
+          for f in agent-output.log loop-ledger.jsonl retro-digest.json run-metrics.json; do
             P="${ARTIFACT_DIR}/${f}"
             if [ -L "${P}" ] || { [ -e "${P}" ] && [ ! -f "${P}" ]; }; then
               echo "::error::${P} exists but is a symlink or not a regular file; refusing to scrub or upload it. Treat this run as compromised."
@@ -1196,7 +1271,8 @@ jobs:
           bash -p "${SCRIPT}" scrub \
             "${ARTIFACT_DIR}/agent-output.log" \
             "${ARTIFACT_DIR}/loop-ledger.jsonl" \
-            "${ARTIFACT_DIR}/retro-digest.json"
+            "${ARTIFACT_DIR}/retro-digest.json" \
+            "${ARTIFACT_DIR}/run-metrics.json"
 
       # The checkout does not persist a credential (`persist-credentials:
       # false`) and `gh auth setup-git` installs a credential HELPER, not a
@@ -1229,6 +1305,9 @@ jobs:
       # ---------------------------------------------------------------------
       - name: Record `aborted` ledger entry (crash path)
         if: failure()
+        env:
+          GUARD_DIR: ${{ steps.runtime.outputs.dir }}
+          MAX_BUDGET_USD: ${{ needs.preflight.outputs.max_budget_usd }}
         run: |
           set -euo pipefail
           LEDGER="${RUNNER_TEMP}/loop-ledger.jsonl"
@@ -1243,14 +1322,24 @@ jobs:
           # wrote an entry: the run DID abort, and that fact is what a reader
           # needs. Consumers treat the LAST line for a given run_url as the
           # terminal state (see loop-ledgers/README.md).
+          #
+          # Say so when the spend cap ended the run. The stop reason is one
+          # word from a closed set, or empty. The script is missing when
+          # staging failed, and then this is a plain failure.
+          SURPRISE="run failed; aborted entry synthesized by agent-loop.yml — see the run log"
+          STOP="$(bash "${GUARD_DIR}/scripts/lib/run-metrics.sh" stop-reason "${RUNNER_TEMP}/run-metrics.json" 2>/dev/null || true)"
+          if [ "${STOP}" = max_budget ]; then
+            SURPRISE="spend cap reached: the CLI stopped the agent at max_budget_usd=${MAX_BUDGET_USD}; aborted entry synthesized by agent-loop.yml — see run-metrics.json and the transcript"
+          fi
           jq -cn \
+            --arg surprise "${SURPRISE}" \
             --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg loop "${LOOP_NAME}" \
             --arg run_url "${RUN_URL}" \
             '{ts: $ts, loop: $loop, run_url: $run_url, outcome: "aborted",
               prs: [], issues: [], missing_context: [], retries: [],
               rule_friction: [],
-              surprises: ["run failed; aborted entry synthesized by agent-loop.yml — see the run log"]}' \
+              surprises: [$surprise]}' \
             >> "${LEDGER}"
 
       - name: Finalize ledger
@@ -1294,15 +1383,17 @@ jobs:
       # because a human debugging an unattended run wants the full transcript,
       # and the Actions UI log truncates long lines; `retro-digest.json` is the
       # optional digest a reporting loop writes for a later job in its caller
-      # to post (most loops never write it). ⚠️ GitHub masks registered secrets
+      # to post (most loops never write it); `run-metrics.json` is what the run
+      # cost and which tool calls were denied (design note L9). ⚠️ GitHub masks registered secrets
       # in the UI log but NOT inside an uploaded artifact; step 7c scrubs the
-      # known secret values from all three files first, and this upload is
-      # SKIPPED if that scrub failed, or if any of the three is a symlink or
+      # known secret values from all four files first, and this upload is
+      # SKIPPED if that scrub failed, or if any of the four is a symlink or
       # not a regular file. The upload reads the private no-dereference copies
       # staged (and re-checked for secrets) by the step above. Artifact access
       # matches repo read access.
       # The Claude CLI's own session directory under `~` is deliberately NOT
-      # uploaded — keep it that way. Nothing outside the three paths below
+      # uploaded — keep it that way — and neither are `agent-stream.jsonl` and
+      # `agent-stderr.log`, the raw output. Nothing outside the four paths below
       # should be added without adding it to step 7c's list too.
       # `if-no-files-found: warn` because a backpressure skip produces the
       # ledger with no transcript.
@@ -1330,7 +1421,7 @@ jobs:
           export PATH=/usr/sbin:/usr/bin:/sbin:/bin
           unset BASH_ENV ENV
           SCRIPT="${GUARD_DIR:?the runtime was not staged}/scripts/lib/scrub-secrets.sh"
-          FILES=(agent-output.log loop-ledger.jsonl retro-digest.json)
+          FILES=(agent-output.log loop-ledger.jsonl retro-digest.json run-metrics.json)
           BAD=0
           for f in "${FILES[@]}"; do
             P="${ARTIFACT_DIR}/${f}"
@@ -1367,11 +1458,13 @@ jobs:
         with:
           name: loop-ledger-${{ inputs.loop_name }}-${{ github.run_id }}
           # The staged copies, not the originals; the artifact's file names
-          # stay `loop-ledger.jsonl`, `agent-output.log`, `retro-digest.json`.
+          # stay `loop-ledger.jsonl`, `agent-output.log`, `retro-digest.json`,
+          # `run-metrics.json`.
           path: |
             ${{ steps.artifact-files.outputs.dir }}/loop-ledger.jsonl
             ${{ steps.artifact-files.outputs.dir }}/agent-output.log
             ${{ steps.artifact-files.outputs.dir }}/retro-digest.json
+            ${{ steps.artifact-files.outputs.dir }}/run-metrics.json
           if-no-files-found: warn
           retention-days: 90
 
@@ -1380,7 +1473,10 @@ jobs:
       # agent output (design note C3). The ledger used to be `cat`ed in
       # here verbatim; now only its last `outcome`, matched against the closed
       # list from `loop-ledgers/README.md`, is shown, and the full
-      # ledger lives in the (scrubbed) artifact.
+      # ledger lives in the (scrubbed) artifact. The run metrics come from the
+      # agent CLI's output, so run-metrics.sh checks them again and prints
+      # numbers and one word from a closed set. Tool names stay in the
+      # artifact: the agent chooses them.
       - name: Run summary
         if: always() && (steps.backpressure.outputs.skip != 'true' || inputs.run_on_backpressure)
         env:
@@ -1391,6 +1487,9 @@ jobs:
           AGENT_OUTCOME: ${{ steps.agent.outcome }}
           SCRUB_OUTCOME: ${{ steps.scrub.outcome }}
           LEDGER: ${{ runner.temp }}/loop-ledger.jsonl
+          METRICS: ${{ runner.temp }}/run-metrics.json
+          GUARD_DIR: ${{ steps.runtime.outputs.dir }}
+          MAX_BUDGET_USD: ${{ needs.preflight.outputs.max_budget_usd }}
           SUMMARY_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -1412,8 +1511,10 @@ jobs:
             echo "| CLI | \`@anthropic-ai/claude-code@${CLI}\` |"
             echo "| Open \`unattended\` PRs at start | ${OPEN_PRS} / ${PR_CAP} |"
             echo "| Agent step | ${AGENT_OUTCOME} |"
+            echo "| Spend cap (USD) | ${MAX_BUDGET_USD} |"
+            bash "${GUARD_DIR}/scripts/lib/run-metrics.sh" summary "${METRICS}" || true
             echo "| Secret scrub | ${SCRUB_OUTCOME} |"
             echo "| Last ledger outcome | ${OUTCOME} |"
             echo
-            echo "Full ledger and transcript: artifact \`loop-ledger-${SUMMARY_LOOP_NAME}-${SUMMARY_RUN_ID}\`."
+            echo "Full ledger, transcript and denied tools: artifact \`loop-ledger-${SUMMARY_LOOP_NAME}-${SUMMARY_RUN_ID}\`."
           } >> "$GITHUB_STEP_SUMMARY"

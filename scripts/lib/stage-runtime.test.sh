@@ -93,6 +93,7 @@ if [ ! -e "${RT}" ]; then ok; else bad "the runtime checkout was left behind"; f
 if [ -z "$(git -C "${WS}" status --porcelain --untracked-files=all)" ]; then ok; else bad "consumer git status is not clean"; fi
 echo '{}' > "${WS}/.loop-ledger-entry.json"
 echo '{}' > "${WS}/.retro-digest-input.json"
+echo body > "${WS}/.loop-pr-body.md"
 git -C "${WS}" add -A
 if [ -z "$(git -C "${WS}" status --porcelain)" ]; then ok; else bad "a scratch file can be committed: $(git -C "${WS}" status --porcelain)"; fi
 

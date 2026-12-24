@@ -48,7 +48,7 @@ JSONL — one JSON object per line, one object per run.
 | `retries`         | string[] | "The install failed once on a lockfile race, retried and passed." Chronic entries here are flaky infrastructure, not agent error. |
 | `rule_friction`   | string[] | "The testing rule says X but the skill does Y." Every change you make to a rule or a skill because of a loop should cite one.     |
 | `surprises`       | string[] | Anything that would have made a watching human say "huh". A denied tool call belongs here.                                        |
-| `tokens_spent`    | number?  | Optional and **not auto-populated** — the plain-text `claude -p` invocation does not emit usage. Omit rather than guessing.       |
+| `tokens_spent`    | number?  | Optional and **not auto-populated**. What a run cost is in the artifact's `run-metrics.json`, below. Omit rather than guessing.   |
 
 ### `outcome` values
 
@@ -57,7 +57,7 @@ JSONL — one JSON object per line, one object per run.
 | `done`                 | The loop did its work and opened its PR.                                     | green      |
 | `noop`                 | The loop ran, found nothing to do, stopped.                                  | green      |
 | `skipped_backpressure` | The open-`unattended`-PR cap was hit; the loop never started work.           | green      |
-| `aborted`              | The loop crashed, timed out, or bailed on an ambiguity it could not resolve. | red        |
+| `aborted`              | The loop crashed, timed out, reached its spend cap, or bailed on an ambiguity. | red        |
 
 ---
 
@@ -91,7 +91,9 @@ Two writers, deliberately:
 2. **`agent-loop.yml` itself** writes the entries the agent structurally
    cannot:
    - `skipped_backpressure`, because the agent never runs;
-   - `aborted` on any job failure, so a crash is never silently swallowed;
+   - `aborted` on any job failure, so a crash is never silently swallowed. When
+     the spend cap ended the run, its `surprises` line starts with
+     `spend cap reached`;
    - a synthesized `noop` when a green run produced no entry at all (it lands
      with a `surprises` note saying so — that is a bug in the loop prompt or
      skill).
@@ -102,14 +104,47 @@ workflow-written `aborted` line always sorts last for its run.
 
 ---
 
+## Run metrics
+
+Every run that started the agent also leaves `run-metrics.json` in the same
+artifact, written by the workflow and not by the agent. One JSON object:
+
+```jsonc
+{
+  "loop": "smoke",
+  "run_url": "https://github.com/octo-org/octo-repo/actions/runs/123456789",
+  "cost_usd": 0.4312, // the CLI's own estimate, subagents included
+  "num_turns": 23,
+  "duration_ms": 412345,
+  "stop_reason": "completed",
+  "denied_tools": [{ "tool": "Bash", "count": 2 }], // [] when none was denied
+}
+```
+
+- **`null` means unknown**, for any field after `run_url`. The CLI
+  reports these at the end, so a run that was killed before that has only
+  nulls. Do not add a null up as 0. A backpressure skip has no file.
+- **`stop_reason`** is one of `completed`, `max_budget` (the spend cap),
+  `max_turns`, `api_error`, `interrupted`, `error`, or null.
+- **`denied_tools`** counts calls refused by the tool lists or the hook, by
+  tool name, most frequent first. At most 20 names; the rest, and any name that
+  does not look like one, are added up as `other`. The transcript has the
+  commands. A tool that keeps showing up here is a prompt that asks for
+  something the loop may not do, or a missing entry in `extra_allowed_tools`.
+- **Treat it as data from an untrusted source.** The figures come from the
+  agent CLI's output, which code the agent runs can tamper with
+  (`docs/design-notes.md`, L9).
+
+---
+
 ## Where entries land
 
 Two destinations, for two different readers:
 
-| Destination                                                                                | Written when                                                       | Read by                                                  |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | -------------------------------------------------------- |
-| Workflow artifact `loop-ledger-<loop>-<run_id>` (`loop-ledger.jsonl` + `agent-output.log`) | **every** run, including no-ops and skips                          | anyone debugging a run; a reporting loop, if you add one |
-| `loop-ledgers/<loop>.jsonl` in this directory                                              | only on runs that open a PR — the entry is appended **in that PR** | people reading history in git                            |
+| Destination                                                                                                      | Written when                                                       | Read by                                                  |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------- |
+| Workflow artifact `loop-ledger-<loop>-<run_id>` (`loop-ledger.jsonl`, `agent-output.log` and `run-metrics.json`) | **every** run, including no-ops and skips                          | anyone debugging a run; a reporting loop, if you add one |
+| `loop-ledgers/<loop>.jsonl` in this directory                                                                    | only on runs that open a PR — the entry is appended **in that PR** | people reading history in git                            |
 
 The split is a trade-off: a no-op run has no PR to carry a commit, and a loop
 that pushed a commit just to record "I did nothing" would spend a write to the

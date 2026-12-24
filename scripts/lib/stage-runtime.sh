@@ -38,9 +38,10 @@
 # the setup steps still have sudo: the "Lock the guard" step re-checks the
 # manifest and then revokes it.
 #
-# The two scratch files the agent writes for the ledger and digest scripts are
-# added to the consumer's `.git/info/exclude`, so a consumer needs no
-# `.gitignore` entry to keep them out of a commit.
+# The scratch files the agent writes (for the ledger and digest scripts, and
+# the pull request text of the starter-loop prompts) are added to the
+# consumer's `.git/info/exclude`, so a consumer needs no `.gitignore` entry to
+# keep them out of a commit.
 #
 # Fails closed, writing no outputs, on: a sha that is not 40 hex digits or not
 # the checkout's HEAD, a missing required file, a staged path that is not a
@@ -133,7 +134,7 @@ sudo find "${GUARD_DIR}" -type d -exec chmod 0555 {} +
 (cd "${GUARD_DIR}" && printf '%s' "${MANIFEST}" | sha256sum -c - > /dev/null) \
   || die "a staged file does not match the runtime commit."
 
-for name in /.loop-ledger-entry.json /.retro-digest-input.json; do
+for name in /.loop-ledger-entry.json /.retro-digest-input.json /.loop-pr-body.md; do
   mkdir -p "${WORKSPACE}/.git/info"
   echo "${name}" >> "${WORKSPACE}/.git/info/exclude"
 done
