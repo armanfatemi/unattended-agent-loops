@@ -111,7 +111,8 @@ release behind it is immutable.
    branch.
 7. Paste the changelog section into the notes, with the full commit SHA at the
    top, because that is what people should copy.
-8. For the Marketplace listing, follow
+8. Leave the Marketplace box unticked: the action is no longer meant to be
+   listed (`README.md`). If that changes, follow
    [`guardrails-action.md`](guardrails-action.md), "Publishing to GitHub
    Marketplace". It uses the same draft.
 9. Publish. Check that the tag names the commit you meant:

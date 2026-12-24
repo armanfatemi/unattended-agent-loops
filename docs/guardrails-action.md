@@ -4,6 +4,12 @@ The checks that `ci.yml` runs on this repository's loop workflows, as an
 action that any repository can call. Use it where you run unattended agent
 loops, with a copy of the runtime or by calling a remote one.
 
+⚠️ **It does not find other agent workflows.** The agent rules read only the
+files listed under "What it checks". One that runs an agent under another name
+passes, whatever it is allowed to do, so do not read a green check as "our
+agents are safe". For workflows in general, use
+[zizmor](https://docs.zizmor.sh/).
+
 **It protects nothing unless it is a required check.** A failed check that is
 not required does not stop a merge. After the first run, add the job to
 _Require status checks to pass_ in the ruleset on your default branch
@@ -118,6 +124,10 @@ The pin check also refuses some lines that are safe, because it cannot tell:
 - a `docker://` reference in a comment.
 
 ## Publishing to GitHub Marketplace
+
+**Not at present.** A listing would suggest a general check for agent workflows,
+which this is not. The steps are kept in case that changes; the last paragraph
+says how to take a listing down.
 
 For the owner of this repository. Nothing in the repository publishes,
 tags or releases by itself. The steps follow
