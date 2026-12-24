@@ -9,7 +9,9 @@ change.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- The README shows how to use the guardrails action, with the commit to pin.
 
 ## [0.1.0] - 2026-12-24
 
