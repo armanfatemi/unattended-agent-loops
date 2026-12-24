@@ -30,7 +30,9 @@
 #     step may carry an `if` or `continue-on-error` key anywhere in the step
 #     (before or after its `uses:` line, on its `- ` line, key quoted or not):
 #     either one can switch the egress restriction off while the step stays
-#     in the file.
+#     in the file. The only `${{ }}` expression such a step may contain is
+#     `needs.preflight.outputs.extra_allowed_endpoints`, the list the preflight
+#     job validated: a caller's raw input there could open every host.
 #
 # Exit 0 when both hold; exit 1 with `::error::` lines otherwise; exit 2 on
 # bad usage.
@@ -95,16 +97,18 @@ fi
 # the next non-blank, non-comment line at the same or a shallower indent than
 # its dash (a nested, deeper `- ` stays inside it). An item that holds a
 # non-comment `uses: step-security/harden-runner@` line is a harden-runner
-# step; for each, print one line "<egress-policy|MISSING><TAB><n,n,...>",
-# the second field listing the line numbers of any `if` / `continue-on-error`
-# key in that step (empty when there is none). Keys are matched at the start
+# step; for each, print one line
+# "<egress-policy|MISSING><TAB><n,n,...|-><TAB><n,n,...|->". The second field
+# lists the line numbers of any `if` / `continue-on-error` key in that step,
+# the third those holding an expression other than the validated endpoint list
+# (`-` when there is none). Keys are matched at the start
 # of a line, after the item's dash, or after `{`/`,` in a flow mapping,
 # quoted or not, with optional space before the colon.
 POLICIES="$(awk '
   function indent(s) { match(s, /^[ ]*/); return RLENGTH }
   function flush() {
-    if (inside && is_hr) { print (policy == "" ? "MISSING" : policy) "\t" disablers }
-    inside = 0; is_hr = 0; policy = ""; disablers = ""
+    if (inside && is_hr) { print (policy == "" ? "MISSING" : policy) "\t" (disablers == "" ? "-" : disablers) "\t" (exprs == "" ? "-" : exprs) }
+    inside = 0; is_hr = 0; policy = ""; disablers = ""; exprs = ""
   }
   BEGIN { Q = "[\"\047]?" }
   /^[[:space:]]*#/ { next }
@@ -115,6 +119,11 @@ POLICIES="$(awk '
   $0 ~ ("(^[ ]*(-[ ]+)?|[{,][ ]*)" Q "uses" Q "[ ]*:[ ]*" Q "step-security/harden-runner@") { is_hr = 1 }
   $0 ~ ("(^[ ]*(-[ ]+)?|[{,][ ]*)" Q "(if|continue-on-error)" Q "[ ]*:") {
     disablers = disablers (disablers == "" ? "" : ",") NR
+  }
+  {
+    rest = $0
+    gsub(/[$][{][{][ ]*needs[.]preflight[.]outputs[.]extra_allowed_endpoints[ ]*[}][}]/, "", rest)
+    if (index(rest, "${{")) { exprs = exprs (exprs == "" ? "" : ",") NR }
   }
   /^[ ]*egress-policy:/ {
     v = $0
@@ -129,8 +138,11 @@ POLICIES="$(awk '
 if [ -z "${POLICIES}" ]; then
   fail "(5) no \`step-security/harden-runner\` step. The agent job's first step must restrict egress (design note C2)."
 else
-  while IFS=$'\t' read -r POLICY DISABLERS; do
-    if [ -n "${DISABLERS}" ]; then
+  while IFS=$'\t' read -r POLICY DISABLERS EXPRS; do
+    if [ "${EXPRS}" != "-" ]; then
+      fail "(5) a \`step-security/harden-runner\` step contains an expression (line ${EXPRS}) other than \`needs.preflight.outputs.extra_allowed_endpoints\`. Only the list the preflight job validated may reach this step; a raw input could open every host (design notes C2 and C6)."
+    fi
+    if [ "${DISABLERS}" != "-" ]; then
       fail "(5) a harden-runner step carries an \`if\` or \`continue-on-error\` key (line(s) ${DISABLERS}). Either one can switch the egress restriction off while the step stays in the file; the step must run unconditionally and fail the job when it fails (design note C2)."
     fi
     case "${POLICY}" in

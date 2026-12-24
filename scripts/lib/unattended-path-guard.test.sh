@@ -50,6 +50,14 @@ expect_match '.claude/rules/agent-autonomy.md'
 expect_match '.mcp.json'
 expect_match '.npmrc'
 expect_match '.claude/settings.local.json'
+# The package: the root action, the scripts a person runs, and the file that
+# decides which action bumps get proposed.
+expect_match 'action.yml'
+expect_match 'action.yaml'
+expect_match 'scripts/doctor.sh'
+expect_match 'scripts/new-loop.sh'
+expect_match '.github/dependabot.yml'
+expect_match '.github/actions/setup-environment/action.yml'
 
 expect_no_match 'terraform-notes.md'
 expect_no_match 'docs/scripts-intro.md'
@@ -71,6 +79,16 @@ expect_no_match '.claude/skills/some-skill/SKILL.md'
 expect_no_match 'libs/auth/src/CLAUDE.md'
 expect_no_match '.githubx/y'
 expect_no_match 'package.json'
+# Only a root action.yml is this repository's action.
+expect_no_match 'docs/action.yml'
+expect_no_match 'docs/action.yaml'
+expect_no_match 'action.yml.md'
+expect_no_match 'action.yaml.bak'
+expect_no_match 'my-action.yml'
+expect_no_match 'action.yml/x'
+expect_no_match 'docs/doctor.sh'
+expect_no_match 'docs/new-loop.sh'
+expect_no_match 'docs/dependabot.yml'
 
 # --- 2. `check` against a stubbed gh ---------------------------------------
 STUB="${WORK}/bin"

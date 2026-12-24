@@ -4,5 +4,9 @@
 /.loop-ledger-entry.json
 /.retro-digest-input.json
 
+# The pull request text the starter-loop prompts write and pass to
+# `gh pr create --body-file`. Never committed.
+/.loop-pr-body.md
+
 # Local Claude Code settings are per-person and never loaded by a loop run.
 /.claude/settings.local.json

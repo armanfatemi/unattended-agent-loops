@@ -5,19 +5,56 @@ keep it contained: it can open pull requests and nothing else.
 
 This is the runtime behind the scheduled agent loops (dependency triage,
 test-gap filling, housekeeping) of a private production monorepo, extracted
-so you can copy it. It is a GitHub Actions workflow, a handful of small shell
-scripts with tests, a written policy, and the notes on why each control
-exists.
+so you can call it from your own repository or copy it. It is a GitHub Actions
+workflow, a handful of small shell scripts with tests, a written policy, and
+the notes on why each control exists.
+
+## Two ways to use it
+
+**Call the runtime.** Your repository holds a small workflow and a prompt. The
+rest comes from the commit you pin:
+
+```yaml
+jobs:
+  my-loop:
+    uses: armanfatemi/unattended-agent-loops/.github/workflows/agent-loop.yml@<40-hex commit SHA>
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      loop_name: my-loop
+      prompt_path: .claude/loop-prompts/my-loop.md
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      UNATTENDED_AGENT_APP_ID: ${{ secrets.UNATTENDED_AGENT_APP_ID }}
+      UNATTENDED_AGENT_PRIVATE_KEY: ${{ secrets.UNATTENDED_AGENT_PRIVATE_KEY }}
+```
+
+You still create the GitHub App and protect your default branch yourself.
+[`docs/use-as-a-package.md`](docs/use-as-a-package.md) has the whole list, and
+what you give up compared with a copy.
+
+**Copy it.** You get everything, including the CI checks and the pull-request
+path guard, and you can edit all of it: [`docs/setup.md`](docs/setup.md).
+
+The checks on loop workflows are also a separate action that any repository can
+run: [`docs/guardrails-action.md`](docs/guardrails-action.md).
 
 ## Status
 
-Early. The workflow and scripts were lifted from a private repository where
-they run on a schedule. In this repository the scripts' tests pass and the
-smoke loop has run end to end: it pushed a branch and opened a labelled pull
-request as the App. That run was made while this repository was private,
-where the egress block does not enforce (see "What it does not do"), so the
-block itself has not been exercised here yet. Expect rough edges in setup,
-and please report them.
+Early, and not released: there is no version tag yet. The workflow and scripts
+were lifted from a private repository where they run on a schedule.
+
+- The scripts' tests pass in CI.
+- The smoke loop has run end to end on GitHub's runners in both forms: called
+  from the same repository, and called at a pinned commit with none of the
+  runtime's files copied in. Each run opened a labelled pull request as the App
+  and cost under 0.50 US dollars by the CLI's own estimate. The pinned-commit
+  run was started from a branch of this repository, not from a separate one.
+- The `dependency-triage`, `test-gaps` and `docs-drift` loops have not been
+  run.
+
+Expect rough edges in setup, and please report them.
 
 ## What you get
 
@@ -78,12 +115,18 @@ Around it:
 
 ## Start here
 
-1. [`docs/setup.md`](docs/setup.md): copy the files, create the GitHub App,
-   protect the default branch, run the smoke loop.
-2. [`docs/writing-a-loop.md`](docs/writing-a-loop.md): add a loop of your own.
-3. [`docs/design-notes.md`](docs/design-notes.md): why each control exists and
+1. [`docs/use-as-a-package.md`](docs/use-as-a-package.md) to call the runtime,
+   or [`docs/setup.md`](docs/setup.md) to copy it. Both need the GitHub App and
+   the branch ruleset from `setup.md`.
+2. [`docs/doctor.md`](docs/doctor.md): `scripts/doctor.sh` checks your setup
+   without changing it, and `scripts/new-loop.sh` writes the files of a new
+   loop.
+3. [`docs/loops.md`](docs/loops.md): the loops that come with the repository.
+   [`docs/loop-report.md`](docs/loop-report.md) shows what they did across runs.
+4. [`docs/writing-a-loop.md`](docs/writing-a-loop.md): add a loop of your own.
+5. [`docs/design-notes.md`](docs/design-notes.md): why each control exists and
    what is left open.
-4. [`docs/cli-permission-probes.md`](docs/cli-permission-probes.md): the
+6. [`docs/cli-permission-probes.md`](docs/cli-permission-probes.md): the
    measured CLI behaviour the tool lists depend on.
 
 Requirements: a GitHub repository where you can create rulesets and a GitHub
@@ -95,24 +138,19 @@ self-hosted runner that runs as root.
 
 ```
 .github/workflows/agent-loop.yml             the runtime (reusable workflow)
-.github/workflows/loop-smoke.yml             example loop, manual trigger
+.github/workflows/loop-*.yml                 the loops, manual trigger only
+action.yml                                   the guardrail checks as an action
 .github/workflows/ci.yml                     script tests and guardrail checks
 .github/workflows/unattended-path-guard.yml  PR tripwire for protected paths
 .github/actions/setup-environment/           your toolchain install
 scripts/agent-precheck.sh                    PreToolUse hook: blocks destructive commands
+scripts/doctor.sh, scripts/new-loop.sh       check a setup, scaffold a loop
 scripts/lib/                                 helper scripts and their tests
 .claude/rules/agent-autonomy.md              the policy
 .claude/loop-prompts/                        one prompt per loop
 loop-ledgers/                                ledger schema, and in-repo history
 docs/                                        setup, design notes, probes
 ```
-
-## Not included yet
-
-The loops that run on top of this in the repository it came from (dependency
-triage, test-gap filling, a weekly retro that reads the ledgers) depend on
-skills that are specific to that repository. Generic versions are planned.
-The runtime already supports them.
 
 ## Contributing
 

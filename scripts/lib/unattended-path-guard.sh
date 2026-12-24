@@ -68,6 +68,8 @@ PROTECTED_GLOBS=(
   '.mcp.json'
   '.npmrc'
   '.claude/settings.local.json'
+  'action.yml'
+  'action.yaml'
 )
 
 # Prints the matching glob and returns 0 when $1 is protected; returns 1
@@ -91,6 +93,11 @@ protected_glob_for() {
     .mcp.json) echo '.mcp.json'; return 0 ;;
     .npmrc) echo '.npmrc'; return 0 ;;
     .claude/settings.local.json) echo '.claude/settings.local.json'; return 0 ;;
+    # The root action, which other repositories run as a required check. Root
+    # only: an `action.yml` elsewhere is not the published one, and
+    # `.github/**` covers the local actions.
+    action.yml) echo 'action.yml'; return 0 ;;
+    action.yaml) echo 'action.yaml'; return 0 ;;
   esac
   base="${path##*/}"
   case "${base}" in
