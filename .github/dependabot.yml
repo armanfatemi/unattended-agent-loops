@@ -1,0 +1,44 @@
+# Weekly updates for the actions this repository pins by commit SHA.
+# Dependabot rewrites the SHA and the `# vX.Y.Z` comment on the same line.
+#
+# These bumps come from Dependabot and are merged by a person, because the
+# unattended agent cannot make them. Its App has no Workflows permission, so
+# GitHub refuses a push from it that updates a workflow file, and the path
+# guard fails any pull request of its that touches `.github/**` or the root
+# action (docs/design-notes.md, C4). That is deliberate: an agent that could
+# change a pinned action could change the code that contains it. The
+# dependency-triage loop leaves these pull requests out for the same reason.
+#
+# A pull request from here is not safe because a bot opened it. The new code
+# will run beside the model API key and the App's private key: read the
+# upstream diff between the two SHAs before merging.
+#
+# Not covered, bump by hand: `CLAUDE_CLI_VERSION` in agent-loop.yml
+# (docs/releasing.md), the actionlint image in ci.yml, which is an argument of
+# `docker run`, and the pins in documentation examples.
+#
+# Merging this file to the default branch turns version updates on.
+# Options: https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      # For this ecosystem `/` means .github/workflows plus a root action.yml.
+      - /
+      # A local action in a sub-directory has to be named.
+      - /.github/actions/setup-environment
+    schedule:
+      interval: weekly
+    # Wait a week after a release, so that a compromised one has time to be
+    # noticed. Applies to version updates only, not to security updates.
+    cooldown:
+      default-days: 7
+    groups:
+      # Majors match no group, so each one gets its own pull request.
+      actions-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
