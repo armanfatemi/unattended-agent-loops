@@ -1,0 +1,55 @@
+name: Loop — dependency-triage
+
+# Applies one small group of the dependency updates that Dependabot or Renovate
+# already opened, on one branch, and opens ONE pull request citing them. It
+# cannot close or merge the bot's pull requests, and it leaves out workflow
+# files and Dockerfiles, which the App may not change.
+#
+# Not run yet in this repository. Run it by hand and read the transcript before
+# you add a schedule. Preconditions: docs/loops.md.
+#
+# This file is ONLY a trigger and a credential manifest. Behaviour lives in the
+# prompt at `.claude/loop-prompts/dependency-triage.md`; the runtime lives in
+# `agent-loop.yml`. Three things must stay true of every caller, and the "Loop
+# guardrails" step in ci.yml checks them: no `environment:` key, no
+# `secrets: inherit`, and no name listed in `.github/unattended-forbidden-names`.
+
+on:
+  # Manual only. The minute below differs from the other loops' on purpose:
+  # they share one concurrency group, and GitHub cancels older pending runs.
+  #
+  # schedule:
+  #   - cron: "23 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-triage:
+    name: Dependency triage loop
+    uses: ./.github/workflows/agent-loop.yml
+    # READ-ONLY by design. This block scopes the agent's default
+    # `GITHUB_TOKEN`; every write goes through the App token minted inside
+    # agent-loop.yml.
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      loop_name: dependency-triage
+      prompt_path: .claude/loop-prompts/dependency-triage.md
+      timeout_minutes: 45
+      # Empty: the updates are applied with git alone, and the checks on the
+      # pull request are what validate them. To validate inside the run as
+      # well, allow your own commands, for example for npm:
+      #
+      # extra_allowed_tools: "Bash(npm ci --ignore-scripts:*),Bash(npm test:*)"
+      #
+      # Weigh that first. Running tests runs the code of the new versions, on a
+      # runner whose environment holds the model key and the App token
+      # (docs/loops.md, "dependency-triage").
+      extra_allowed_tools: ""
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      UNATTENDED_AGENT_APP_ID: ${{ secrets.UNATTENDED_AGENT_APP_ID }}
+      UNATTENDED_AGENT_PRIVATE_KEY: ${{ secrets.UNATTENDED_AGENT_PRIVATE_KEY }}

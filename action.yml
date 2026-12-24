@@ -1,0 +1,43 @@
+# The loop guardrails as an action, for a repository that runs unattended
+# agent loops: docs/guardrails-action.md. The rules live in scripts/lib/ and
+# are tested there; this file only passes the inputs.
+name: Unattended Agent Loop Guardrails
+description: Fail a pull request that gives an unattended agent workflow deploy access, inherited secrets or a write token.
+author: Arman Fatemi
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  workflows-path:
+    description: Directory that holds the workflow files, relative to the repository root.
+    required: false
+    default: .github/workflows
+  forbidden-names-path:
+    description: >-
+      File listing the secret names no loop workflow may mention, one per
+      line. Empty means .github/unattended-forbidden-names, where a missing
+      file is a warning. A file named here must exist.
+    required: false
+    default: ""
+  check-pins:
+    description: >-
+      Whether to fail on actions not pinned to a commit SHA and container
+      images not pinned by digest, in every workflow and local action.
+      `true` or `false`.
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # Inputs reach the script through `env:` and are never interpolated into
+    # `run:`. The runner sets GITHUB_ACTION_PATH to this action's own
+    # checkout; the working directory is the caller's.
+    - name: Check the loop workflows
+      shell: bash
+      env:
+        WORKFLOWS_PATH: ${{ inputs.workflows-path }}
+        FORBIDDEN_NAMES_PATH: ${{ inputs.forbidden-names-path }}
+        CHECK_PINS: ${{ inputs.check-pins }}
+      run: bash "${GITHUB_ACTION_PATH}/scripts/lib/loop-guardrails-action.sh"
