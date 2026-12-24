@@ -24,12 +24,32 @@ Nothing has been released yet.
 - `scripts/doctor.sh`, which checks a repository's setup with read-only calls,
   and `scripts/new-loop.sh`, which writes the workflow and the prompt of a new
   loop ([`docs/doctor.md`](docs/doctor.md)).
+- Runtime: the `max_budget_usd` input, a spend cap per run passed to the CLI as
+  `--max-budget-usd`. **The default is 10 US dollars**, where a run used to be
+  bounded only by its timeout, so a loop that spends more now fails with
+  `aborted` in its ledger. Range 0.01 to 100. A run can end above the cap by the
+  cost of its last response
+  ([`docs/design-notes.md`](docs/design-notes.md), L9).
+- Runtime: `run-metrics.json` in the run artifact, with the estimated cost, the
+  turns, the duration, the stop reason and the denied tool calls
+  ([`loop-ledgers/README.md`](loop-ledgers/README.md#run-metrics)). The job
+  summary shows the cost, the turns, the number of denied calls and the stop
+  reason.
 - Weekly Dependabot version updates for the pinned actions. They start when
   `.github/dependabot.yml` reaches the default branch.
 - This changelog and [`docs/releasing.md`](docs/releasing.md).
 
 ### Changed
 
+- Runtime: `agent-output.log` now holds the whole session, with every tool call
+  and its result, and not only the agent's closing message. It is scrubbed as
+  before. The closing message is printed in the step "Write the transcript and
+  the run metrics".
+- **Stricter:** a run fails when `UNATTENDED_PR_CAP` is not a whole number, or
+  when the open pull requests cannot be counted. Both used to let the run start
+  as if the queue were under the cap. A cap over 100 now works; it could never
+  be reached before.
+- The runtime keeps `.loop-pr-body.md` out of a consumer's commits.
 - The loop guardrails and the pin check moved out of `ci.yml` into
   `scripts/lib/loop-guardrails.sh` and `scripts/lib/check-pins.sh`, each with
   a test.

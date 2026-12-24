@@ -35,6 +35,8 @@ jobs:
       loop_name: housekeeping
       prompt_path: .claude/loop-prompts/housekeeping.md
       timeout_minutes: 30
+      # Stop the run at about this many US dollars. 10 is the default:
+      # max_budget_usd: "10"
       # Your build and test commands, if the loop runs them:
       # extra_allowed_tools: "Bash(npm ci:*),Bash(npm test:*)"
       # Hosts those commands need, beyond the built-in list:
@@ -93,7 +95,8 @@ a read-only copy outside your checkout, and is told so in its system prompt. A
 prompt that says `scripts/lib/loop-ledger-append.sh` works unchanged. The
 protected-path list in that copy is the default one, so
 `unattended-path-guard.sh match` does not know paths you protect yourself. The two
-scratch files those scripts read are kept out of commits for you.
+scratch files those scripts read, and `.loop-pr-body.md`, are kept out of
+commits for you.
 
 ## Extra egress hosts
 
@@ -106,6 +109,28 @@ summary for what was blocked.
 
 Each host you add is a place an agent that has been steered can send data.
 Add package registries. Do not add a host that accepts uploads from anyone.
+
+## What a run may cost
+
+Every run has a spend cap, 10 US dollars unless `max_budget_usd` says
+otherwise. It takes an amount from 0.01 to 100 with at most two decimals. A run
+that reaches it is stopped, fails, and is recorded as `aborted`; work the agent
+had not pushed is lost.
+
+The cap can be overshot. The CLI checks it after each model response, with its
+own price estimate, so a run ends above the cap by the cost of the last
+response, or of several when subagents run at once. For a hard limit, set a
+spend limit on the workspace of the API key.
+
+If you pass a repository variable, an unset one gives an empty value, and the
+run is refused before the agent job starts. Leave the input out to get the
+default.
+
+The job summary shows the estimated cost, the turns and the number of denied
+tool calls. The artifact has the same in `run-metrics.json`, with the names of
+the denied tools ([schema](../loop-ledgers/README.md#run-metrics)), and the
+full transcript in `agent-output.log`. On a public repository anyone can
+download it, and it includes what the agent's tools returned.
 
 ## What to know about your own `.claude/` and `scripts/lib/`
 
