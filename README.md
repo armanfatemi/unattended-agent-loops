@@ -42,7 +42,7 @@ run: [`docs/guardrails-action.md`](docs/guardrails-action.md).
 
 ## Status
 
-Early, and not released: there is no version tag yet. The workflow and scripts
+Early: [v0.1.0](CHANGELOG.md) is the first version. The workflow and scripts
 were lifted from a private repository where they run on a schedule.
 
 - The scripts' tests pass in CI.

@@ -113,7 +113,7 @@ Subagents count towards the cap. The amount is computed by the CLI from
 token counts and list prices, so it is an estimate. The hard limit is a spend
 limit on the API key's workspace; set one as well.
 
-**The default is 10 USD, not "no cap".** Nothing has been released yet, so
+**The default is 10 USD, not "no cap".** Nothing had been released when it was added, so
 this is the one time a default can be set without breaking a caller who
 updates a pin; adding it later would be a major change (`releasing.md`). The
 figure is a judgement, not a measurement, because no earlier run recorded its
