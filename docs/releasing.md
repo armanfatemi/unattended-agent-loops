@@ -63,6 +63,10 @@ a bump of a pinned action that changes nothing for callers.
 
 When in doubt, take the higher number.
 
+**Before 1.0.0**, everything moves one place down: what is major above raises
+the minor number, and the rest raises the patch number. The changelog marks a
+breaking change either way.
+
 ### A CLI pin bump
 
 `CLAUDE_CLI_VERSION` in `agent-loop.yml` is part of the containment. The tool

@@ -9,7 +9,12 @@ change.
 
 ## [Unreleased]
 
-Nothing has been released yet.
+Nothing yet.
+
+## [0.1.0] - 2026-12-24
+
+The first release. "Changed" is for people who copied or pinned an earlier
+commit.
 
 ### Added
 
@@ -75,3 +80,16 @@ Nothing has been released yet.
   If you copied the guard and have a push ruleset, add both paths to it.
 - `.gitignore` lists `.loop-pr-body.md`, the scratch file the starter-loop
   prompts write.
+
+### Known limits
+
+- The spend cap is checked after each model response, so a run can end above
+  it. Set a spend limit on the API key's workspace too.
+- A run stopped by its timeout has no cost figure, so the loop report's totals
+  can be too low.
+- On a public repository, run transcripts are public. Known secrets are
+  scrubbed from them.
+- The runtime does not work on GitHub Enterprise Server.
+
+[Unreleased]: https://github.com/armanfatemi/unattended-agent-loops/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/armanfatemi/unattended-agent-loops/releases/tag/v0.1.0
