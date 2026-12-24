@@ -375,7 +375,7 @@ for BAD_CAP in 0 -1 five 2.5 '5 6' 99999999999999999999; do
   want "cap '${BAD_CAP}'" 1 pr-cap FAIL
 done
 cap 101
-want "cap above what the runtime counts" 0 pr-cap WARN 100
+want "cap above 100" 0 pr-cap PASS 101
 deny actions_variables
 want "cap unreadable" 0 pr-cap UNKNOWN
 

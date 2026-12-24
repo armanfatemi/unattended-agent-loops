@@ -45,9 +45,8 @@ API_ERROR=""
 
 REQUIRED_SECRETS="ANTHROPIC_API_KEY UNATTENDED_AGENT_APP_ID UNATTENDED_AGENT_PRIVATE_KEY"
 GUARD_PATH="scripts/lib/unattended-path-guard.sh"
-# The cap agent-loop.yml falls back to, and the most open PRs it counts.
+# The cap agent-loop.yml falls back to.
 DEFAULT_CAP=5
-COUNT_LIMIT=100
 # How an Actions expression starts.
 EXPR="\${{"
 
@@ -346,28 +345,23 @@ check_bot_login() {
   fi
 }
 
-# agent-loop.yml compares the cap with `[ OPEN -ge CAP ]`. A value that is not
-# a number makes that test fail, and the run goes ahead as if under the cap.
+# The forms scripts/lib/backpressure-check.sh accepts: a whole number of at most
+# nine digits. Anything else fails every run.
 check_cap() {
-  local value fix="Set the variable UNATTENDED_PR_CAP to a whole number from 1 to ${COUNT_LIMIT}, or delete it."
+  local fix="Set the variable UNATTENDED_PR_CAP to a whole number such as ${DEFAULT_CAP}, or delete it."
   get_variable UNATTENDED_PR_CAP
   if [ "${VAR_STATE}" = "unknown" ]; then
     emit UNKNOWN pr-cap 3 "UNATTENDED_PR_CAP: ${VARS_ERROR}" "${FIX_ACCESS}"
   elif [ "${VAR_STATE}" = "unset" ]; then
     emit PASS pr-cap 3 "UNATTENDED_PR_CAP is not set; loops use the default of ${DEFAULT_CAP}"
   elif ! jq -e 'test("\\A[0-9]+\\z")' "${TMP}/value" > /dev/null; then
-    emit FAIL pr-cap 3 "UNATTENDED_PR_CAP is $(cat "${TMP}/value"), not a positive whole number, so the cap is not applied" "${fix}"
+    emit FAIL pr-cap 3 "UNATTENDED_PR_CAP is $(cat "${TMP}/value"), not a positive whole number, so every run fails" "${fix}"
   elif ! jq -e 'test("[1-9]")' "${TMP}/value" > /dev/null; then
     emit FAIL pr-cap 3 "UNATTENDED_PR_CAP is 0, so loops always skip their run" "${fix}"
-  elif ! jq -e 'test("\\A0*[1-9][0-9]{0,8}\\z")' "${TMP}/value" > /dev/null; then
-    emit FAIL pr-cap 3 "UNATTENDED_PR_CAP is too large to compare, so the cap is not applied" "${fix}"
+  elif ! jq -e 'test("\\A[0-9]{1,9}\\z")' "${TMP}/value" > /dev/null; then
+    emit FAIL pr-cap 3 "UNATTENDED_PR_CAP has more than nine digits, so every run fails" "${fix}"
   else
-    value="$(jq -r . "${TMP}/value")"
-    if [ "${value}" -gt "${COUNT_LIMIT}" ]; then
-      emit WARN pr-cap 3 "UNATTENDED_PR_CAP is ${value}, but the runtime counts at most ${COUNT_LIMIT} open pull requests, so the cap is never reached" "${fix}"
-    else
-      emit PASS pr-cap 3 "UNATTENDED_PR_CAP is ${value}"
-    fi
+    emit PASS pr-cap 3 "UNATTENDED_PR_CAP is $(jq -r . "${TMP}/value")"
   fi
 }
 

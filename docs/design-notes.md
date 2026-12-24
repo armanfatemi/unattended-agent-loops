@@ -233,7 +233,10 @@ what such a write can do; egress cannot. Two consequences are easy to miss:
 - The job summary is built from fixed strings and workflow-owned values, never
   from agent-written text. The cost, the number of turns and the number of
   denied calls come from the CLI's output (L9); they are shown as numbers, and
-  the stop reason as one word from a closed set. Tool names are not shown.
+  the stop reason as one word from a closed set. Tool names are not shown. The
+  one exception is `loops-report.yml`, whose purpose is to quote the ledgers. It
+  runs no agent, holds a read-only token, and puts the cleaned text in code
+  spans (`loop-report.md`).
 - The transcript in the artifact holds every tool result, so it repeats what
   the agent read. Tool results are not printed to the run log, which nothing
   scrubs beyond GitHub's own masking.

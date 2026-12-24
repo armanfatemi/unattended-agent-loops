@@ -1303,8 +1303,12 @@ jobs:
       #    swallowed, and a green loop that forgot to write must not look like
       #    it never ran.
       # ---------------------------------------------------------------------
+      #
+      # `cancelled()` as well as `failure()`: a run that hits its timeout, or
+      # that a person cancels, is cancelled and not failed. Without it such a
+      # run would fall through to the synthesized `noop` below.
       - name: Record `aborted` ledger entry (crash path)
-        if: failure()
+        if: failure() || cancelled()
         env:
           GUARD_DIR: ${{ steps.runtime.outputs.dir }}
           MAX_BUDGET_USD: ${{ needs.preflight.outputs.max_budget_usd }}
