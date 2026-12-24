@@ -1,7 +1,7 @@
 # Unattended agent loops
 
 Run Claude Code on a schedule in GitHub Actions, with nobody watching, and
-keep it contained: it can open pull requests and nothing else.
+keep it contained: its output is pull requests, and a person merges them.
 
 This is the runtime behind the scheduled agent loops (dependency triage,
 test-gap filling, housekeeping) of a private production monorepo, extracted
@@ -9,16 +9,37 @@ so you can call it from your own repository or copy it. It is a GitHub Actions
 workflow, a handful of small shell scripts with tests, a written policy, and
 the notes on why each control exists.
 
-**Came from GitHub Marketplace?** The action there is the
-[guardrails check](#use-the-guardrails-action). It works by itself: you do not
-need the rest of this repository to use it.
+> **This is a reference design, not a product. For most people the better
+> choice is [GitHub Agentic Workflows](https://github.com/github/gh-aw).** It is
+> maintained by GitHub, runs Claude and other agents on a schedule, and has a
+> stronger design: its agent
+> [never gets write access](https://github.github.com/gh-aw/introduction/architecture/),
+> while the agent here holds a token that can push branches. No new features
+> are planned here.
 
-## Use the guardrails action
+What may still be worth your time:
 
-It fails a pull request that gives an unattended agent workflow a deploy
-environment, inherited secrets, a secret name you forbid or a write token. It
-also fails on an action not pinned to a commit SHA and on a container image
-not pinned to a digest. Save this as `.github/workflows/guardrails.yml`:
+- [`docs/design-notes.md`](docs/design-notes.md): why each control exists, and
+  what it does not stop.
+- [`docs/cli-permission-probes.md`](docs/cli-permission-probes.md): how one
+  version of the Claude Code CLI matches permission rules, as measured.
+- The scripts and their tests, small enough to read before you copy one.
+- [The test repository](https://github.com/armanfatemi/unattended-agent-loops-sandbox),
+  with real runs, their transcripts and the pull requests they opened.
+
+## The guardrails action
+
+⚠️ **It is made for the loops in this repository. A green check does not mean
+that your agent workflows are safe.** Its agent rules read only files named
+`loop-*.yml` and workflows that call the runtime below. A workflow with another
+name that runs an agent with full write access, a production environment and
+its permission checks turned off passes. To check workflows in general, use
+[zizmor](https://docs.zizmor.sh/).
+
+For those files it fails on a deploy environment, inherited secrets, a secret
+name you forbid or a write token. In every workflow it fails on an action not
+pinned to a commit SHA and on a container image not pinned to a digest. As
+`.github/workflows/guardrails.yml`:
 
 ```yaml
 name: Loop guardrails
@@ -41,17 +62,9 @@ jobs:
       - uses: armanfatemi/unattended-agent-loops@1e69714f534d49a4426c106e324e534c2f97dd6b # v0.1.0
 ```
 
-It needs no secret and makes no network call. Four things to know:
-
-- **Name your agent workflows `loop-<name>.yml`.** The agent rules check those,
-  and any workflow that calls the runtime below. Under another name, your own
-  agent workflow is not checked.
-- **Make the job a required check** on your default branch. Until then a
-  failure does not stop a merge.
-- **Copy the commit SHA, not `@v0.1.0`.** The pin check refuses tags, its own
-  included.
-- **The pin check reads every workflow you have**, not only the loops, so the
-  first run may list actions to pin. `check-pins: "false"` turns that part off.
+It needs no secret and makes no network call. Make the job a required check, or
+a failure does not stop a merge. Copy the commit SHA and not `@v0.1.0`: the pin
+check refuses tags. `check-pins: "false"` turns the pin check off.
 
 The inputs, the exact rules and what they miss are in
 [`docs/guardrails-action.md`](docs/guardrails-action.md).

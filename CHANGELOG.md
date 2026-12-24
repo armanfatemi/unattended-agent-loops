@@ -13,6 +13,14 @@ change.
 
 - The README shows how to use the guardrails action, with the commit to pin.
 
+### Changed
+
+- The README presents this repository as a reference design and points to
+  GitHub Agentic Workflows for most uses. No new features are planned.
+- The README and `docs/guardrails-action.md` warn that the action does not find
+  agent workflows outside its naming rule. It is no longer meant to be listed on
+  GitHub Marketplace.
+
 ## [0.1.0] - 2026-12-24
 
 The first release. "Changed" is for people who copied or pinned an earlier
