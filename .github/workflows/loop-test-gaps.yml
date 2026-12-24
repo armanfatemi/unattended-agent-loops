@@ -4,8 +4,8 @@ name: Loop — test-gaps
 # test, proves it fails when the code is broken, and opens ONE pull request
 # that also ticks the item. An empty list is a green `noop`.
 #
-# Not run yet in this repository. Run it by hand and read the transcript before
-# you add a schedule. Preconditions: docs/loops.md.
+# Run it by hand and read the transcript before you add a schedule.
+# Preconditions: docs/loops.md.
 #
 # This file is ONLY a trigger and a credential manifest. Behaviour lives in the
 # prompt at `.claude/loop-prompts/test-gaps.md`; the runtime lives in

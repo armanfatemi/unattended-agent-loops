@@ -5,8 +5,8 @@ name: Loop — dependency-triage
 # cannot close or merge the bot's pull requests, and it leaves out workflow
 # files and Dockerfiles, which the App may not change.
 #
-# Not run yet in this repository. Run it by hand and read the transcript before
-# you add a schedule. Preconditions: docs/loops.md.
+# Run it by hand and read the transcript before you add a schedule.
+# Preconditions: docs/loops.md.
 #
 # This file is ONLY a trigger and a credential manifest. Behaviour lives in the
 # prompt at `.claude/loop-prompts/dependency-triage.md`; the runtime lives in
