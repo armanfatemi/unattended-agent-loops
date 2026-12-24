@@ -47,13 +47,13 @@ were lifted from a private repository where they run on a schedule.
 
 - The scripts' tests pass in CI.
 - The smoke loop has run end to end on GitHub's runners in both forms: called
-  from the same repository, and called at a pinned commit with none of the
-  runtime's files copied in. Each run opened a labelled pull request as the App
-  and cost under 0.50 US dollars by the CLI's own estimate. The pinned-commit
-  run was started from a branch of this repository, not from a separate one.
-- The `dependency-triage`, `test-gaps` and `docs-drift` loops have each run
-  and correctly found nothing to do. None of them has opened a pull
-  request yet ([`docs/loops.md`](docs/loops.md)).
+  from the same repository, and called at a pinned commit from a
+  [separate one](https://github.com/armanfatemi/unattended-agent-loops-sandbox).
+  Each run opened a labelled pull request as the App and cost under 0.60 US
+  dollars by the CLI's own estimate.
+- `test-gaps` and `dependency-triage` have each opened one pull request in that
+  test repository. `docs-drift` has run and found nothing to correct, so it has
+  not opened one yet ([`docs/loops.md`](docs/loops.md)).
 
 Expect rough edges in setup, and please report them.
 
