@@ -46,11 +46,11 @@ Early, and not released: there is no version tag yet. The workflow and scripts
 were lifted from a private repository where they run on a schedule.
 
 - The scripts' tests pass in CI.
-- An earlier version of the smoke loop ran end to end here: it pushed a branch
-  and opened a labelled pull request as the App.
-- The current version, which can be called from another repository, has run on
-  GitHub's runners up to the start of the agent, in both forms. No agent has
-  completed a run on it yet.
+- The smoke loop has run end to end on GitHub's runners in both forms: called
+  from the same repository, and called at a pinned commit with none of the
+  runtime's files copied in. Each run opened a labelled pull request as the App
+  and cost under 0.50 US dollars by the CLI's own estimate. The pinned-commit
+  run was started from a branch of this repository, not from a separate one.
 - The `dependency-triage`, `test-gaps` and `docs-drift` loops have not been
   run.
 
