@@ -33,7 +33,7 @@ into the next one.
    `git push -u origin unattended/smoke-<stamp>`.
 6. Open the pull request:
 
-   `gh pr create --title "chore(smoke): unattended smoke run <stamp>" --label unattended --label smoke --body "Smoke run of the unattended agent loop. Intent restored: none. A person requested this run to verify the setup. Run: <run-url>"`
+   `gh pr create --title "chore(smoke): unattended smoke run <stamp>" --base test/e2e2-remote --label unattended --label smoke --body "Smoke run of the unattended agent loop. Intent restored: none. A person requested this run to verify the setup. Run: <run-url>"`
 
    Keep the PR URL it prints as `<pr-url>`.
 
