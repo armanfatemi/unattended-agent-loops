@@ -121,6 +121,9 @@ release behind it is immutable.
    ```
 
 10. From another repository, call the action and the runtime at that SHA.
+11. In a pull request, put the new SHA and version in the two examples in
+    `README.md`. They cannot name their own release commit, so they are always
+    updated after it.
 
 ## Tags are never moved
 

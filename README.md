@@ -9,7 +9,54 @@ so you can call it from your own repository or copy it. It is a GitHub Actions
 workflow, a handful of small shell scripts with tests, a written policy, and
 the notes on why each control exists.
 
-## Two ways to use it
+**Came from GitHub Marketplace?** The action there is the
+[guardrails check](#use-the-guardrails-action). It works by itself: you do not
+need the rest of this repository to use it.
+
+## Use the guardrails action
+
+It fails a pull request that gives an unattended agent workflow a deploy
+environment, inherited secrets, a secret name you forbid or a write token. It
+also fails on an action not pinned to a commit SHA and on a container image
+not pinned to a digest. Save this as `.github/workflows/guardrails.yml`:
+
+```yaml
+name: Loop guardrails
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  loop-guardrails:
+    name: Loop guardrails
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: armanfatemi/unattended-agent-loops@1e69714f534d49a4426c106e324e534c2f97dd6b # v0.1.0
+```
+
+It needs no secret and makes no network call. Four things to know:
+
+- **Name your agent workflows `loop-<name>.yml`.** The agent rules check those,
+  and any workflow that calls the runtime below. Under another name, your own
+  agent workflow is not checked.
+- **Make the job a required check** on your default branch. Until then a
+  failure does not stop a merge.
+- **Copy the commit SHA, not `@v0.1.0`.** The pin check refuses tags, its own
+  included.
+- **The pin check reads every workflow you have**, not only the loops, so the
+  first run may list actions to pin. `check-pins: "false"` turns that part off.
+
+The inputs, the exact rules and what they miss are in
+[`docs/guardrails-action.md`](docs/guardrails-action.md).
+
+## Two ways to run loops
 
 **Call the runtime.** Your repository holds a small workflow and a prompt. The
 rest comes from the commit you pin:
@@ -17,7 +64,7 @@ rest comes from the commit you pin:
 ```yaml
 jobs:
   my-loop:
-    uses: armanfatemi/unattended-agent-loops/.github/workflows/agent-loop.yml@<40-hex commit SHA>
+    uses: armanfatemi/unattended-agent-loops/.github/workflows/agent-loop.yml@1e69714f534d49a4426c106e324e534c2f97dd6b # v0.1.0
     permissions:
       contents: read
       pull-requests: read
@@ -36,9 +83,6 @@ what you give up compared with a copy.
 
 **Copy it.** You get everything, including the CI checks and the pull-request
 path guard, and you can edit all of it: [`docs/setup.md`](docs/setup.md).
-
-The checks on loop workflows are also a separate action that any repository can
-run: [`docs/guardrails-action.md`](docs/guardrails-action.md).
 
 ## Status
 
